@@ -387,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 604, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys');
+  assert.equal(zk.length, 609, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -803,22 +803,25 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   const cards = findByClass(tree, 'ds-soul-card');
   assert.equal(cards.length, 2);
   assert.equal(cards[1].props.className.includes('ds-soul-card--archived'), true);
-  // action buttons with aria-labels; archived row's edit is disabled
-  const editButtons = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.edit') + ' #11');
-  assert.equal(editButtons.length, 1);
-  assert.equal(editButtons[0].props.disabled, false);
-  const editArchived = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.edit') + ' #12');
-  assert.equal(editArchived[0].props.disabled, true);
-  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unpin') + ' #11').length, 1);
-  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unarchive') + ' #12').length, 1);
+  // 卡片动作收口：编辑详情 / 查看原话 / 历史；彻底删除只在已归档上出现
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.editDetail') + ' #11').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.viewRaw') + ' #11').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #12').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.archive') + ' #11').length, 0, '归档不再占卡片位置');
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.pin') + ' #11').length, 0, '置顶不再占卡片位置');
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.history') + ' #11').length, 1);
   // A single page does not repeat the page number: the count line says "共 2 条".
   assert.ok(text.includes(tr('ui.count', { n: 2 })));
-  // scope filter options include the derived project scope
-  const scopeSelect = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'));
-  assert.equal(scopeSelect.length, 1);
-  const optValues = findAll(scopeSelect[0], (n) => n.type === 'option').map((o) => o.props.value);
-  same(optValues, ['all', 'global', 'project:E:/work']);
+  // 范围多选：默认「全部范围」，展开后列出全局 + 派生出的项目范围
+  const picker = findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'));
+  assert.equal(picker.length, 1);
+  assert.ok(textOf(picker[0]).includes(tr('filter.scope.all')), '默认显示全部范围');
+  const menu = findByClass(tree, 'ds-soul-scope__menu')[0];
+  const scopeLabels = findByClass(menu, 'ds-soul-scope__opt').map((n) => textOf(n).trim());
+  const scopeChecks = findAll(menu, (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.equal(scopeChecks.length, scopeLabels.length);
+  same(scopeLabels, [tr('scope.global'), tr('filter.scope.project', { path: 'E:/work' })]);
+  assert.equal(scopeChecks.every((n) => n.props.checked === true), true, '默认全部勾上 = 全部范围');
 
   // empty state (no filters) shows title + hint
   const empty = snapOf(DS, { tab: 'profile', items: [], total: 0, pages: 0 });
@@ -872,8 +875,22 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   assert.equal(kindSelect.length, 1);
   same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'profile', 'lore', 'fact', 'episode']);
   // pending empty while filtered
-  const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scope: 'global' }));
+  const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scopes: ['global'] }));
   assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
+});
+
+test('app: View 范围多选——部分选中显示「已选 N 项」，全不选等同于全部范围', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'profile', items: [mem({ id: 21, kind: 'profile', content: '用户偏好简洁', scope: 'global' }), mem({ id: 22, kind: 'profile', content: '项目约定', scope: 'project:E:/work' })] });
+  const pickerText = (tree) => textOf(findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'))[0]).split('\n')[0].trim();
+  assert.equal(pickerText(appObj.View(baseC(win, { tab: 'profile', snap, scopes: [] }))), tr('filter.scope.all'));
+  assert.equal(pickerText(appObj.View(baseC(win, { tab: 'profile', snap, scopes: ['global'] }))), tr('filter.scope.count', { n: 1 }));
+  assert.equal(pickerText(appObj.View(baseC(win, { tab: 'profile', snap, scopes: ['global', 'project:E:/work'] }))), tr('filter.scope.all'), '全选回落成全部范围');
 });
 
 test('app: View blocked tab — masked preview only, plaintext never leaks from extra fields', () => {
@@ -1516,16 +1533,19 @@ test('app: buildParams builds whitelisted panel queries per tab', () => {
   const { loaded, DS } = loadBundle();
   const { React } = makeFakeReact();
   const appObj = DS.app.create(React, React.createElement);
-  const base = { tab: 'profile', page: 1, query: '', scope: 'all', status: 'active', kind: 'all', session: null };
+  const base = { tab: 'profile', page: 1, query: '', scopes: [], snapScopes: [], status: 'active', kind: 'all', session: null };
   // memory tab: status always, scope/kind/query/session omitted when neutral
   same(appObj.buildParams(base), { tab: 'profile', page: 1, pageSize: 50, status: 'active', sort: 'updated' });
   // memory tab: everything set
-  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', page: 3, query: '茶', scope: 'project:E:/a', status: 'stale', kind: 'fact', session: 's-1' })), { tab: 'lore', page: 3, pageSize: 50, query: '茶', status: 'stale', scope: 'project:E:/a', sort: 'updated' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', page: 3, query: '茶', scopes: ['project:E:/a'], snapScopes: ['global', 'project:E:/a', 'project:E:/b'], status: 'stale', kind: 'fact', session: 's-1' })), { tab: 'lore', page: 3, pageSize: 50, query: '茶', status: 'stale', scope: 'project:E:/a', sort: 'updated' });
   // 排序只跟着会用到它的标签走
   same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', sort: 'importance' })), { tab: 'lore', page: 1, pageSize: 50, status: 'active', sort: 'importance' });
   // pending: status never sent; scope + kind + query sent
-  same(appObj.buildParams(Object.assign({}, base, { tab: 'pending', page: 2, kind: 'profile', scope: 'global', query: 'x', status: 'archived' })), { tab: 'pending', page: 2, pageSize: 50, query: 'x', scope: 'global', kind: 'profile' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'pending', page: 2, kind: 'profile', scopes: ['global'], snapScopes: ['global', 'project:E:/a'], query: 'x', status: 'archived' })), { tab: 'pending', page: 2, pageSize: 50, query: 'x', scope: 'global', kind: 'profile' });
   same(appObj.buildParams(Object.assign({}, base, { tab: 'pending' })), { tab: 'pending', page: 1, pageSize: 50 });
+  // 多选范围：选两个时走 scopes 逗号列表；选满全部时当作不筛选
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', scopes: ['global', 'project:E:/a'], snapScopes: ['global', 'project:E:/a', 'project:E:/b'] })), { tab: 'lore', page: 1, pageSize: 50, status: 'active', sort: 'updated', scopes: 'global,project:E:/a' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', scopes: ['global', 'project:E:/a', 'project:E:/b'], snapScopes: ['global', 'project:E:/a', 'project:E:/b'] })), { tab: 'lore', page: 1, pageSize: 50, status: 'active', sort: 'updated' });
   // blocked: query only
   same(appObj.buildParams(Object.assign({}, base, { tab: 'blocked', query: 'sk-', scope: 'global', kind: 'fact', status: 'archived' })), { tab: 'blocked', page: 1, pageSize: 50, query: 'sk-' });
   // raw: status + session + query, no scope/kind
@@ -1773,17 +1793,16 @@ test('M5-D app: snapshot scopes 喂给范围下拉、coexist 共存提示按条�
   let s = snapOf(DS, { tab: 'fact', items: [mem({ scope: 'global' })], scopes: fullScopes });
   assert.deepStrictEqual(plain(s.scopes), plain(fullScopes));
   let tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
-  let scopeSel = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'))[0];
-  assert.ok(scopeSel);
-  same(plain(scopeSel.props.children.map((o) => o.props.value)), scopeSel.props.children.map((o) => o.props.value));
-  const optVals = plain(scopeSel.props.children.map((o) => o.props.value));
-  for (const sc of fullScopes) assert.ok(optVals.includes(sc), '范围下拉包含 ' + sc);
-  assert.ok(optVals.includes('all'));
+  let picker = findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'))[0];
+  assert.ok(picker, '范围多选控件存在');
+  let optText = findByClass(tree, 'ds-soul-scope__opt').map((n) => textOf(n));
+  for (const sc of fullScopes) assert.ok(optText.some((x) => x.includes(sc === 'global' ? tr('scope.global') : sc.slice('project:'.length))), '范围清单包含 ' + sc);
   // 字段缺失时只从条目/当前筛选推导，不报错
   s = snapOf(DS, { tab: 'fact', items: [mem({ scope: 'project:E:/c' })], scopes: undefined });
   tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
-  scopeSel = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'))[0];
-  assert.ok(plain(scopeSel.props.children.map((o) => o.props.value)).includes('project:E:/c'));
+  picker = findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'))[0];
+  assert.ok(picker);
+  assert.ok(findByClass(tree, 'ds-soul-scope__opt').map((n) => textOf(n)).some((x) => x.includes('E:/c')), '从条目推导出范围');
 
   // 共存提示（预留前端）：顶层 snap.coexist 存在则显示模式/档位；auto&&!detected 时提示手动开启；缺失静默
   const base = snapOf(DS, { tab: 'profile', items: [mem()] });
