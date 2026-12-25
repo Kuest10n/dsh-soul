@@ -489,7 +489,7 @@ test('M3 helper：listRawRange/listRawAfter 带 camelCase 行、跳过 deleted�
   assert.deepEqual(store.listRawRange('h1', 'a', 'b'), []);
   const rows = store.listRawRange('h1', 1, 4);
   assert.deepEqual(rows.map((r) => r.msgIndex), [1, 2, 4], '上限/下限闭区间，deleted 跳过');
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['createdAt', 'id', 'msgIndex', 'role', 'sessionId', 'text', 'updatedAt']);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['createdAt', 'id', 'mode', 'msgIndex', 'role', 'sessionId', 'text', 'updatedAt']);
   assert.equal(rows[0].sessionId, 'h1'); assert.equal(rows[0].role, 'assistant'); assert.equal(rows[0].text, 't1');
   assert.deepEqual(store.listRawAfter('h1', 2).map((r) => r.msgIndex), [4], 'msg_index 严格大于 afterIndex');
   assert.deepEqual(store.listRawAfter('h1', -1).map((r) => r.msgIndex), [0, 1, 2, 4]);
