@@ -1227,3 +1227,25 @@ test('add：类型白名单接受四个新键（协作规范 / 用户偏好 / �
   assert.equal(bad.ok, false);
   assert.equal(bad.error, 'invalid');
 });
+
+test('dismissBlocked：忽略一条已拦截记录（列表移除、相邻记录不受影响、索引失效报错）', () => {
+  const { api, db } = setup();
+  // 直接写两条审计记录：忽略只动被点的那条
+  const mk = (at, preview) => ({ at, kind: 'fact', by: 'llm', rules: ['sensitive'], preview });
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+    .run('blocked_audit', JSON.stringify([mk('2026-01-01T00:00:00.000Z', '甲…'), mk('2026-01-02T00:00:00.000Z', '乙…')]));
+  const before = api.snapshot({ tab: 'blocked' });
+  assert.equal(before.total, 2);
+
+  const bad = api.dismissBlocked(9);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'not_found');
+
+  const r = api.dismissBlocked(0);
+  assert.equal(r.ok, true);
+  assert.equal(r.dismissed, true);
+  const after = api.snapshot({ tab: 'blocked' });
+  assert.equal(after.total, 1);
+  assert.equal(after.items[0].preview, '乙…', '只删掉被点的那条');
+  assert.equal(api.snapshot({ tab: 'blocked' }).tabs.find((t) => t.key === 'blocked').count, 1);
+});

@@ -251,7 +251,7 @@ test('POST /action：Content-Type 415、非法 JSON 400、动作白名单、超�
   const numAction = await post(handler, { action: 42 });
   assert.equal(numAction.json().error, 'unknown_action');
   // 白名单成员就是 ADMIN_ACTIONS
-  assert.deepEqual([...ADMIN_ACTIONS].sort(), ['add', 'approve', 'approveMany', 'archive', 'archiveStale', 'clearProjectMode', 'clearRaw', 'clearSessionMode', 'detail', 'export', 'import', 'listModes', 'markStale', 'pin', 'purge', 'purgeDeletedRaw', 'reject', 'rejectMany', 'releaseBlocked', 'resolveMode', 'restoreVersion', 'setProjectMode', 'setSessionMode', 'snapshot', 'syncDeletedRaw', 'unarchive', 'update'].sort());
+  assert.deepEqual([...ADMIN_ACTIONS].sort(), ['add', 'approve', 'approveMany', 'archive', 'archiveStale', 'clearProjectMode', 'clearRaw', 'clearSessionMode', 'detail', 'dismissBlocked', 'export', 'import', 'listModes', 'markStale', 'pin', 'purge', 'purgeDeletedRaw', 'reject', 'rejectMany', 'releaseBlocked', 'resolveMode', 'restoreVersion', 'setProjectMode', 'setSessionMode', 'snapshot', 'syncDeletedRaw', 'unarchive', 'update'].sort());
 
   // 声明长度超 4 MiB → 413（不读体）
   const big = await call(handler, { method: 'POST', url: ACTION_PATH, headers: { 'content-type': 'application/json', 'content-length': String(LARGE_BODY_LIMIT + 1) }, body: '{}' });
