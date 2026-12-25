@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>灵魂记忆 · 小样 v4（对话框 / 待确认 / 会话切换 / 诊断 / 维护区）</title>
+<!--
+  小样 v4：第五个面的设计契约，只定皮肤与信息排布，不接任何数据。
+  合成数据：类型只出现「用户偏好 / 背景资料 / 事实 / 会话摘要 / 原话」，
+  范围只出现「全局 / 项目 A / 项目 B」，时间只出现「今天 14:02」这类称呼。
+  规矩沿用 v3：
+  1) 所有规则挂在 .ds-soul-root 之下，控件先全量重置再以同等以上特异性重建。
+  2) 颜色取宿主变量，回退值是 DSH 暗色主题实际取值，离线打开也接近真实。
+  用法：?view=dialog-new|dialog-edit|pending|sessions|diag|maint   ?w=720
+-->
+<style>
+  :root {
+    --soul-accent: var(--ds-accent, var(--dsw-alias-brand-primary, #3B82F6));
+    --soul-accent-ink: #ffffff;
+    --soul-page: #151517;
+    --soul-surface: #1b1b1c;
+    --soul-card: #232324;
+    --soul-card-2: #2c2c2e;
+    --soul-line: rgba(255, 255, 255, .06);
+    --soul-line-2: rgba(255, 255, 255, .12);
+    --soul-ink: #f9fafb;
+    --soul-ink-2: #cfd3d6;
+    --soul-ink-3: #adb2b8;
+    --soul-ink-4: #8a8f94;
+    --soul-green: #22c55e;
+    --soul-amber: #f59e0b;
+    --soul-red: #ef4444;
+    --soul-font: var(--dsw-font-family, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif);
+    --soul-mono: var(--dsw-font-family-mono, "Cascadia Mono", Consolas, monospace);
+  }
+  html, body { margin: 0; background: #131315; color: var(--soul-ink-2); font: 13px/1.55 var(--soul-font); }
+  body { padding: 24px; }
+  .stage { width: 720px; }
+  .ds-soul-root {
+    box-sizing: border-box; background: var(--soul-surface);
+    border: 1px solid var(--soul-line-2); border-radius: 12px;
+    color: var(--soul-ink-2); font-family: var(--soul-font); font-size: 13px; line-height: 1.55;
+    overflow: hidden;
+  }
+  .ds-soul-root * { box-sizing: border-box; }
+  .ds-soul-root button, .ds-soul-root input, .ds-soul-root select, .ds-soul-root textarea {
+    appearance: none; -webkit-appearance: none; margin: 0; border: 0; padding: 0;
+    background: none; font: inherit; color: inherit; line-height: inherit; border-radius: 0;
+  }
+  .ds-soul-root button { cursor: pointer; }
+  .ds-soul-root button:focus-visible, .ds-soul-root input:focus-visible,
+  .ds-soul-root select:focus-visible, .ds-soul-root textarea:focus-visible {
+    outline: 2px solid var(--soul-accent); outline-offset: 2px;
+  }
+
+  /* ---------- 头部（沿用 v3） ---------- */
+  .ds-soul-root .head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; }
+  .ds-soul-root .head__acts { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .ds-soul-root .title { font-size: 20px; font-weight: 600; color: var(--soul-ink); margin: 0; white-space: nowrap; }
+  .ds-soul-root .count-badge {
+    min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px;
+    background: var(--soul-accent); color: var(--soul-accent-ink);
+    font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .ds-soul-root .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--soul-green) 55%, transparent);
+    border-radius: 999px; color: var(--soul-green); font-size: 12px;
+  }
+  .ds-soul-root .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .ds-soul-root .btn-text { height: 30px; padding: 0 8px; border-radius: 7px; color: var(--soul-accent); font-size: 13px; }
+  .ds-soul-root .btn-outline {
+    height: 30px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--soul-accent) 60%, transparent);
+    border-radius: 7px; color: var(--soul-accent); font-size: 13px;
+  }
+  .ds-soul-root .btn-outline:hover { background: color-mix(in srgb, var(--soul-accent) 12%, transparent); }
+  .ds-soul-root .btn-primary {
+    height: 30px; padding: 0 14px; border-radius: 7px; background: var(--soul-accent);
+    color: var(--soul-accent-ink); font-size: 13px; font-weight: 600;
+  }
+  .ds-soul-root .btn-outline--neutral {
+    height: 28px; padding: 0 12px; border: 1px solid var(--soul-line-2); border-radius: 7px;
+    color: var(--soul-ink-2); font-size: 12.5px;
+  }
+  .ds-soul-root .btn-outline--neutral:hover { border-color: rgba(255,255,255,.24); color: var(--soul-ink); }
+  .ds-soul-root .btn-outline--danger {
+    height: 28px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--soul-red) 60%, transparent);
+    border-radius: 7px; color: var(--soul-red); font-size: 12.5px;
+  }
+
+  /* ---------- 页面容器 ---------- */
+  .ds-soul-root .pane { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .ds-soul-root .lead { margin: 0; color: var(--soul-ink-3); font-size: 12.5px; }
+
+  /* ---------- 对话框 ---------- */
+  .ds-soul-root .dlg {
+    border: 1px solid var(--soul-line-2); border-radius: 10px; background: var(--soul-card-2);
+    padding: 18px; max-width: 560px;
+  }
+  .ds-soul-root .dlg__h { margin: 0 0 16px; display: flex; align-items: baseline; gap: 10px; }
+  .ds-soul-root .dlg__t { margin: 0; font-size: 15px; font-weight: 600; color: var(--soul-ink); }
+  .ds-soul-root .dlg__sub { color: var(--soul-ink-3); font-size: 12px; }
+  .ds-soul-root .fld { margin: 0 0 14px; }
+  .ds-soul-root .fld__k { display: block; margin: 0 0 6px; color: var(--soul-ink-2); font-size: 12.5px; font-weight: 600; }
+  .ds-soul-root .fld__d { margin: 6px 0 0; color: var(--soul-ink-4); font-size: 12px; line-height: 1.5; }
+  .ds-soul-root .ctl {
+    width: 100%; height: 34px; padding: 0 10px;
+    border: 1px solid var(--soul-line-2); border-radius: 7px;
+    background: var(--soul-page); color: var(--soul-ink); font-size: 13px;
+  }
+  .ds-soul-root .ctl::placeholder { color: var(--soul-ink-4); }
+  .ds-soul-root .ctl--ta { height: auto; padding: 9px 10px; resize: vertical; min-height: 84px; line-height: 1.6; }
+  .ds-soul-root .sel-wrap { position: relative; }
+  .ds-soul-root .sel-wrap .ctl { padding-right: 28px; }
+  .ds-soul-root .sel-wrap::after {
+    content: ''; position: absolute; right: 11px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+    border-right: 1.5px solid var(--soul-ink-3); border-bottom: 1.5px solid var(--soul-ink-3);
+    transform: rotate(45deg); pointer-events: none;
+  }
+  .ds-soul-root .menu {
+    position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px);
+    padding: 4px; border: 1px solid var(--soul-line-2); border-radius: 8px;
+    background: var(--soul-card-2); box-shadow: 0 14px 28px rgba(0, 0, 0, .5);
+  }
+  .ds-soul-root .menu__it { padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+  .ds-soul-root .menu__it--on { background: color-mix(in srgb, var(--soul-accent) 16%, transparent); }
+  .ds-soul-root .menu__t { color: var(--soul-ink); font-size: 13px; }
+  .ds-soul-root .menu__d { color: var(--soul-ink-4); font-size: 12px; margin-top: 1px; }
+  .ds-soul-root .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ds-soul-root .adv {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 16px;
+    padding: 10px 12px; border: 1px dashed var(--soul-line-2); border-radius: 8px;
+    color: var(--soul-ink-3); font-size: 12.5px;
+  }
+  .ds-soul-root .adv b { color: var(--soul-ink-2); font-weight: 600; }
+  .ds-soul-root .dlg__foot { display: flex; align-items: center; gap: 10px; padding-top: 4px; }
+  .ds-soul-root .dlg__foot .spacer { margin-left: auto; }
+
+  /* ---------- 待确认 / 已拦截 ---------- */
+  .ds-soul-root .wcard {
+    border: 1px solid var(--soul-line); border-radius: 9px; background: var(--soul-card);
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; max-width: 560px;
+  }
+  .ds-soul-root .wcard__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ds-soul-root .wcard__time { color: var(--soul-ink-3); font-size: 12.5px; }
+  .ds-soul-root .tag {
+    height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--soul-line-2);
+    color: var(--soul-ink-2); font-size: 12px; display: inline-flex; align-items: center; white-space: nowrap;
+  }
+  .ds-soul-root .tag--pending { border-color: color-mix(in srgb, var(--soul-amber) 55%, transparent); color: var(--soul-amber); }
+  .ds-soul-root .tag--blocked { border-color: color-mix(in srgb, var(--soul-red) 55%, transparent); color: var(--soul-red); }
+  .ds-soul-root .snip {
+    margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--soul-page);
+    border: 1px solid var(--soul-line); color: var(--soul-ink-2);
+    font-family: var(--soul-mono); font-size: 12px; line-height: 1.6; word-break: break-all;
+  }
+  .ds-soul-root .wcard__acts { display: flex; align-items: center; gap: 8px; }
+
+  /* ---------- 选择会话 ---------- */
+  .ds-soul-root .picker { max-width: 560px; border: 1px solid var(--soul-line-2); border-radius: 9px; background: var(--soul-card); overflow: hidden; }
+  .ds-soul-root .picker__q { padding: 10px; border-bottom: 1px solid var(--soul-line); }
+  .ds-soul-root .pick {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border-bottom: 1px solid var(--soul-line); cursor: pointer;
+  }
+  .ds-soul-root .pick:last-child { border-bottom: 0; }
+  .ds-soul-root .pick--on { background: color-mix(in srgb, var(--soul-accent) 12%, transparent); }
+  .ds-soul-root .pick__t { color: var(--soul-ink); font-size: 13px; }
+  .ds-soul-root .pick__m { margin-left: auto; color: var(--soul-ink-3); font-size: 12px; white-space: nowrap; }
+  .ds-soul-root .pick__c { color: var(--soul-accent); font-size: 12px; }
+  .ds-soul-root .sess-acts { display: flex; align-items: center; gap: 8px; }
+  .ds-soul-root .sess-acts .lbl { color: var(--soul-ink-3); font-size: 12.5px; margin-right: 2px; }
+
+  /* ---------- 折叠区（诊断 / 维护） ---------- */
+  .ds-soul-root .section { border: 1px solid var(--soul-line); border-radius: 8px; background: var(--soul-card); overflow: hidden; max-width: 560px; }
+  .ds-soul-root .section__head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+  .ds-soul-root .section__bar { width: 3px; height: 15px; border-radius: 2px; background: var(--soul-accent); }
+  .ds-soul-root .section__title { font-size: 14px; font-weight: 600; color: var(--soul-ink); }
+  .ds-soul-root .section__chev { margin-left: auto; color: var(--soul-ink-3); font-size: 12px; }
+  .ds-soul-root .section__body { padding: 0 14px 14px 27px; display: flex; flex-direction: column; gap: 10px; }
+  .ds-soul-root .kv { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .ds-soul-root .kv__k { color: var(--soul-ink-3); font-size: 12.5px; min-width: 84px; }
+  .ds-soul-root .kv__v { color: var(--soul-ink-2); font-size: 12.5px; }
+  .ds-soul-root .mini { height: 28px; padding: 0 24px 0 8px; border: 1px solid var(--soul-line-2); border-radius: 6px; background: var(--soul-page); color: var(--soul-ink); font-size: 12.5px; }
+
+  /* ---------- 维护区分组 ---------- */
+  .ds-soul-root .mgroup { border: 1px solid var(--soul-line); border-radius: 9px; background: var(--soul-card); padding: 14px; max-width: 560px; }
+  .ds-soul-root .mgroup__t { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; color: var(--soul-ink); }
+  .ds-soul-root .mgroup__d { margin: 0 0 10px; color: var(--soul-ink-3); font-size: 12.5px; line-height: 1.55; max-width: 460px; }
+  .ds-soul-root .mgroup__acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ds-soul-root .mgroup--danger { border-color: color-mix(in srgb, var(--soul-red) 45%, transparent); }
+  .ds-soul-root .mgroup--danger .mgroup__t { color: var(--soul-red); }
+
+  /* 类型下拉展开态要给菜单留出空间（根容器 overflow:hidden，面板高度随内边距长） */
+  .ds-soul-root #v-type-menu .pane { padding-bottom: 8px; }
+  /* 这一张只要把菜单画出来，菜单按流排布，避免被根容器裁掉 */
+  .ds-soul-root #v-type-menu .menu { position: static; margin-top: 8px; box-shadow: none; }
+  .ds-soul-root #v-type-menu .sel-wrap::after { top: 17px; margin-top: -3px; }
+
+  /* 视图切换 */
+  .view { display: none; }
+  body[data-view="dialog-new"] #v-dialog-new,
+  body[data-view="type-menu"] #v-type-menu,
+  body[data-view="dialog-edit"] #v-dialog-edit,
+  body[data-view="pending"] #v-pending,
+  body[data-view="sessions"] #v-sessions,
+  body[data-view="diag"] #v-diag,
+  body[data-view="maint"] #v-maint { display: block; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="ds-soul-root">
+    <div class="head">
+      <h2 class="title">灵魂记忆</h2>
+      <span class="count-badge">18</span>
+      <span class="status-pill"><i class="dot"></i>已加载</span>
+      <div class="head__acts">
+        <button class="btn-text">记忆便签</button>
+        <button class="btn-text">打开记忆库</button>
+        <button class="btn-outline">修改</button>
+      </div>
+    </div>
+
+    <!-- A. 新建对话框 -->
+    <div class="view" id="v-dialog-new">
+      <div class="pane">
+        <div class="dlg">
+          <div class="dlg__h"><h3 class="dlg__t">新建记忆</h3><span class="dlg__sub">保存后立即对之后的新会话生效</span></div>
+
+          <div class="fld">
+            <label class="fld__k">类型</label>
+            <div class="sel-wrap"><select class="ctl"><option>事实</option></select></div>
+            <p class="fld__d">可核实的事实条目，比如"接口地址""版本号"。不同类型用到的字段不同。</p>
+          </div>
+
+          <div class="fld">
+            <label class="fld__k">显示名</label>
+            <input class="ctl" value="接口地址固定为内网网关" placeholder="一句话摘要">
+          </div>
+
+          <div class="fld">
+            <label class="fld__k">正文</label>
+            <textarea class="ctl ctl--ta">所有后端请求统一走内网网关，不再直连公网域名。切换环境时只改网关前缀。</textarea>
+          </div>
+
+          <div class="two">
+            <div class="fld">
+              <label class="fld__k">范围</label>
+              <div class="sel-wrap"><select class="ctl"><option>项目 A</option></select></div>
+              <p class="fld__d">新会话起生效</p>
+            </div>
+            <div class="fld">
+              <label class="fld__k">重要度</label>
+              <div class="sel-wrap"><select class="ctl"><option>3 / 5</option></select></div>
+              <p class="fld__d">越高越容易在摘要里出现</p>
+            </div>
+          </div>
+
+          <div class="adv"><b>高级</b><span>固定、生效时间、失效时间、附加数据</span><span style="margin-left:auto">▸</span></div>
+
+          <div class="dlg__foot">
+            <button class="btn-outline--neutral">取消</button>
+            <span class="spacer"></span>
+            <button class="btn-primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- A. 类型下拉展开态 -->
+    <div class="view" id="v-type-menu">
+      <div class="pane">
+        <div class="dlg" style="max-width:520px">
+          <div class="dlg__h"><h3 class="dlg__t">类型</h3><span class="dlg__sub">每一项带一句说明，展开时才显示</span></div>
+          <div class="fld" style="margin-bottom:0">
+            <div class="sel-wrap">
+              <select class="ctl"><option>事实</option></select>
+              <div class="menu">
+                <div class="menu__it"><div class="menu__t">用户偏好</div><div class="menu__d">关于用户的稳定偏好，比如沟通风格、常用工具。</div></div>
+                <div class="menu__it"><div class="menu__t">背景资料</div><div class="menu__d">项目背景与领域知识，写进说明文档类的条目。</div></div>
+                <div class="menu__it menu__it--on"><div class="menu__t">事实</div><div class="menu__d">可核实的事实条目，比如接口地址、版本号。</div></div>
+                <div class="menu__it"><div class="menu__t">会话摘要</div><div class="menu__d">一次会话的要点，按会话归档。</div></div>
+                <div class="menu__it"><div class="menu__t">原话</div><div class="menu__d">保留原始措辞的一段发言。</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- A. 编辑对话框 -->
+    <div class="view" id="v-dialog-edit">
+      <div class="pane">
+        <div class="dlg">
+          <div class="dlg__h"><h3 class="dlg__t">编辑记忆</h3><span class="dlg__sub">#102 · 用户偏好</span></div>
+
+          <div class="fld">
+            <label class="fld__k">类型</label>
+            <div class="sel-wrap"><select class="ctl"><option>用户偏好</option></select></div>
+            <p class="fld__d">关于用户的稳定偏好，比如沟通风格、常用工具。</p>
+          </div>
+
+          <div class="two">
+            <div class="fld">
+              <label class="fld__k">条目归属</label>
+              <div class="sel-wrap"><select class="ctl"><option>关于用户</option></select></div>
+              <p class="fld__d">归到画像的哪一部分</p>
+            </div>
+            <div class="fld">
+              <label class="fld__k">范围</label>
+              <div class="sel-wrap"><select class="ctl"><option>全局</option></select></div>
+              <p class="fld__d">新会话起生效</p>
+            </div>
+          </div>
+
+          <div class="fld">
+            <label class="fld__k">显示名</label>
+            <input class="ctl" value="偏好先给结论">
+          </div>
+
+          <div class="fld">
+            <label class="fld__k">正文</label>
+            <textarea class="ctl ctl--ta">回答先给结论，再展开依据；长回答用分段和列表。</textarea>
+          </div>
+
+          <div class="adv"><b>高级</b><span>固定、生效时间、失效时间、附加数据</span><span style="margin-left:auto">▸</span></div>
+
+          <div class="dlg__foot">
+            <button class="btn-outline--danger">删除</button>
+            <span class="spacer"></span>
+            <button class="btn-outline--neutral">取消</button>
+            <button class="btn-primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- B. 待确认与已拦截 -->
+    <div class="view" id="v-pending">
+      <div class="pane">
+        <p class="lead">被拦截的写入不会进入记忆库；放行后进入待确认，批准后才对之后的会话生效。</p>
+
+        <div class="wcard">
+          <div class="wcard__top">
+            <span class="wcard__time">今天 14:02</span>
+            <span class="tag tag--pending">待确认</span>
+            <span class="tag tag--pending">疑似包含密钥</span>
+          </div>
+          <p class="snip">部署前把 TOKEN 换成 [已脱敏]，不要写进仓库……</p>
+          <div class="wcard__acts">
+            <button class="btn-outline">放行到待确认</button>
+            <button class="btn-outline--neutral">忽略</button>
+          </div>
+        </div>
+
+        <div class="wcard">
+          <div class="wcard__top">
+            <span class="wcard__time">今天 09:41</span>
+            <span class="tag tag--blocked">已拦截</span>
+            <span class="tag tag--blocked">疑似包含本机路径</span>
+          </div>
+          <p class="snip">日志在 ［本机路径已脱敏］ 下，按天切分……</p>
+          <div class="wcard__acts">
+            <button class="btn-outline">放行到待确认</button>
+            <button class="btn-outline--neutral">忽略</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- C. 选择会话 -->
+    <div class="view" id="v-sessions">
+      <div class="pane">
+        <div class="picker">
+          <div class="picker__q"><input class="ctl" placeholder="搜索会话标题…" value=""></div>
+          <div class="pick pick--on">
+            <span class="pick__c">✓</span><span class="pick__t">重构面板样式层</span><span class="pick__m">今天 20:15</span>
+          </div>
+          <div class="pick">
+            <span class="pick__c" style="visibility:hidden">✓</span><span class="pick__t">梳理记忆类型</span><span class="pick__m">今天 17:40</span>
+          </div>
+          <div class="pick">
+            <span class="pick__c" style="visibility:hidden">✓</span><span class="pick__t">核对迁移脚本</span><span class="pick__m">昨天 22:05</span>
+          </div>
+        </div>
+        <div class="sess-acts">
+          <span class="lbl">切换为</span>
+          <button class="btn-outline--neutral">工作</button>
+          <button class="btn-outline--neutral">角色</button>
+          <button class="btn-outline--neutral">清除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- D. 诊断信息 -->
+    <div class="view" id="v-diag">
+      <div class="pane">
+        <div class="section">
+          <div class="section__head">
+            <i class="section__bar"></i><span class="section__title">诊断信息</span><span class="section__chev">▸</span>
+          </div>
+          <div class="section__body">
+            <div class="kv"><span class="kv__k">严格审核</span><span class="kv__v">已开启</span></div>
+            <div class="kv"><span class="kv__k">刷新频率</span><span class="kv__v">30 秒</span></div>
+            <div class="kv"><span class="kv__k">数据库体积</span><span class="kv__v">128 KB</span></div>
+            <div class="kv"><span class="kv__k">最近刷新</span><span class="kv__v">今天 21:40</span></div>
+            <div class="kv"><span class="kv__k">语言</span><span class="kv__v"><select class="mini"><option>中文</option></select></span></div>
+            <div class="kv"><span class="kv__k">配置文件</span><span class="kv__v"><button class="btn-outline--neutral">打开配置文件</button></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- E. 维护区 -->
+    <div class="view" id="v-maint">
+      <div class="pane">
+        <div class="mgroup">
+          <p class="mgroup__t">备份</p>
+          <p class="mgroup__d">把当前记忆导出成一个文件，便于迁移到别的机器。</p>
+          <div class="mgroup__acts"><button class="btn-outline">导出全部记忆</button><button class="btn-outline--neutral">导出为 JSONL</button></div>
+        </div>
+
+        <div class="mgroup">
+          <p class="mgroup__t">过期与衰减</p>
+          <p class="mgroup__d">清理超出保留期的待确认项；重要度会随时间衰减，重新被引用时回升。</p>
+          <div class="mgroup__acts"><button class="btn-outline--neutral">清理过期待确认</button></div>
+        </div>
+
+        <div class="mgroup">
+          <p class="mgroup__t">原话维护</p>
+          <p class="mgroup__d">原话体积占记忆库的大头，可清理已清空的原话并重建索引。</p>
+          <div class="mgroup__acts"><button class="btn-outline--neutral">重建索引</button></div>
+        </div>
+
+        <div class="mgroup mgroup--danger">
+          <p class="mgroup__t">危险操作</p>
+          <p class="mgroup__d">需要二次确认，删除后无法恢复。</p>
+          <div class="mgroup__acts">
+            <button class="btn-outline--danger">彻底删除已清空原话</button>
+            <button class="btn-outline--danger">清空所有记忆</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  var v = new URLSearchParams(location.search).get('view') || 'dialog-new';
+  document.body.dataset.view = v;
+</script>
+</body>
+</html>
