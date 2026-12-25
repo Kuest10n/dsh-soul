@@ -2038,7 +2038,7 @@ test('v3: every style rule is scoped under the panel root, and the law holds for
   assert.ok(css.includes('@keyframes'), 'keyframes are the only unprefixed selectors (to/from/%)');
   assert.ok(/@media \(prefers-reduced-motion: reduce\)/.test(css), 'reduced motion stays behind a media query');
   assert.equal(css.indexOf('.ds-soul-root .ds-soul-cat--attn .ds-soul-cat__n{ color: var(--ds-warning)') !== -1, true, '待确认 count turns amber');
-  assert.ok(/\.ds-soul-root \.ds-soul-cat--on\{ background: var\(--ds-accent-soft\)/.test(css), 'the selected category uses the accent wash');
+  assert.ok(/\.ds-soul-root \.ds-soul-cat--on\{ background: var\(--ds-accent\)/.test(css), 'the selected category takes the primary fill, exactly like the mock');
   assert.ok(/\.ds-soul-root :focus-visible\{ outline: 2px solid var\(--ds-accent\)/.test(css), 'keyboard focus shows a 2px accent ring');
   // section cards and row cards share one surface, separated by air only
   const cardBg = /\.ds-soul-root \.ds-soul-card\{[^}]*background: var\(--ds-bg-2\)/.test(css);
