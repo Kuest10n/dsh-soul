@@ -1182,3 +1182,29 @@ test('importData：敏感原话导入被拒收并记打码审计；原话拦截�
   assert.equal(release.ok, false);
   assert.equal(release.error, 'invalid');
 });
+
+test('snapshot：排序（最近更新 / 最近创建 / 重要度），非法的 sort 直接拒绝', () => {
+  const { api, db } = setup();
+  const a = api.add({ kind: 'fact', content: '事实 A：最近改过、创建最早', importance: 2 });
+  const b = api.add({ kind: 'fact', content: '事实 B：刚创建', importance: 1 });
+  const c = api.add({ kind: 'fact', content: '事实 C：最重要', importance: 5 });
+  for (const r of [a, b, c]) assert.equal(r.ok, true);
+  const set = db.prepare('UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?');
+  set.run('2026-12-20T00:00:00.000Z', '2026-12-24T12:00:00.000Z', a.id); // 创建最早、更新最新
+  set.run('2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z', b.id); // 创建最新、更新居中
+  set.run('2026-12-21T00:00:00.000Z', '2026-12-22T00:00:00.000Z', c.id); // 更新最旧、重要度最高
+
+  const ids = (r) => r.items.map((it) => it.id);
+  assert.deepEqual(ids(api.snapshot({ tab: 'fact' })), [a.id, b.id, c.id], '默认按最近更新');
+  assert.deepEqual(ids(api.snapshot({ tab: 'fact', sort: 'updated' })), [a.id, b.id, c.id]);
+  assert.deepEqual(ids(api.snapshot({ tab: 'fact', sort: 'created' })), [b.id, c.id, a.id]);
+  assert.deepEqual(ids(api.snapshot({ tab: 'fact', sort: 'importance' })), [c.id, a.id, b.id]);
+
+  // 置顶仍然先于排序规则
+  assert.equal(api.pin(c.id, true).ok, true);
+  assert.deepEqual(ids(api.snapshot({ tab: 'fact', sort: 'created' })), [c.id, b.id, a.id]);
+
+  const bad = api.snapshot({ tab: 'fact', sort: 'bogus' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'invalid');
+});
