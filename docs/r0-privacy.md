@@ -1,8 +1,8 @@
-# R0 证据 9：仓库隐私清理（本地已完成，未推远端）
+# R0 证据 9：仓库隐私清理（本地已完成；裁决后已强推并迁出备份）
 
 - 执行日期：2026-12-25（Asia/Shanghai）。
 - 依据：计划书 v2.0.1 §12.4「仓库隐私清理」。
-- 结论：**本地仓库的工作树与 git 历史已清理并重建为单一初始提交；对 HEAD 全对象（132 blob + 18 tree + 1 commit）复扫，邮箱、本机路径命中均为 0。远端 GitHub 仍指向旧历史，未执行任何强推或远端写操作，等待负责人明确确认。**
+- 结论：**本地仓库的工作树与 git 历史已清理并重建为单一初始提交；对 HEAD 全对象（132 blob + 18 tree + 1 commit）复扫，邮箱、本机路径命中均为 0。R0 裁决后（2026-12-25 18:55 +08）已在 forks=0 的前提下用显式旧 SHA 的 `--force-with-lease` 强推 main 与 v0.1.0，远端两引用均指向 `426e214…`；旧历史备份已迁出工作区，详见 `docs/r0-addendum.md` §1–§2。**
 
 ## 1. 清理前状态
 
@@ -55,17 +55,16 @@
 - `git rev-list --all --count` = **1**；`git for-each-ref` 仅 `refs/heads/main` 与 `refs/tags/v0.1.0`，二者指向同一新根提交；不存在其他本地分支、远端跟踪引用、reflog 文件。
 - 唯一提交的作者与提交者均为 `Kuest10n`（GitHub noreply 邮箱）。
 
-## 4. 远端状态与待确认事项
+## 4. 远端状态（裁决后更新）
 
-- 清理前后都用只读的 `git ls-remote origin` 查过远端：远端仍为旧 `HEAD`/`main` = `77d0d4a…`、`refs/tags/v0.1.0` = `4602bea…`。
-- **未执行** `git push`/`--force`/`--force-with-lease`、未改仓库可见性、未改任何远端设置。
-- 待负责人明确确认后才做：`git push --force-with-lease origin main`，再 `git push --force origin refs/tags/v0.1.0`。
-- 需要知晓的边界：即使强推，GitHub 上的旧提交在短期内仍可能通过直接 commit URL、fork、PR 引用或缓存访问；要做到平台侧彻底不可达通常还需 GitHub 支持清理缓存/重新建仓，这超出本地可控范围。
-- 仓库外备份 `.tmp/r0-privacy-backup/` 仍含旧历史与敏感字符串；本地回滚需要它，建议远端强推确认完成后由负责人决定删除。
+- 清理完成时（19:00 前）远端仍为旧 `HEAD`/`main` = `77d0d4a…`、`refs/tags/v0.1.0` = `4602bea…`；当时未执行任何远端写操作，等待负责人确认。
+- **裁决后已执行强推（2026-12-25 18:55 +08）**：公开 API 查得 `forks_count = 0` 后，因建库时删除了远端跟踪引用、字面 `--force-with-lease` 命令被拒，改用显式旧 SHA 的 `--force-with-lease` 分两步更新 main 与 tag；推送后 `git ls-remote origin` 核对 `HEAD`、`refs/heads/main`、`refs/tags/v0.1.0` 全部指向 `426e214cee85e1a9dcc780080ef47bdc598f80c1`。命令与前后原文见 `docs/r0-addendum.md` §1。
+- 旧提交可达性实测：强推后 18:56:59 +08 访问旧 main `77d0d4a…` 与旧 tag `4602bea…` 的 GitHub 网页均返回 HTTP 200；仅记录、未处理。
+- 仓库外备份已从 `<workspace>/.tmp/r0-privacy-backup/` 迁到工作区外 `E:\_backups\dsh-soul-old-history-2026-12-25\`；在仓库内 `git bundle verify` 通过后删除了旧 `.git` 副本，只保留 `dsh-soul-before-scrub.bundle`（850,632 字节）。
 
 ## 5. 回滚办法
 
-- 旧状态完整保存在 `../.tmp/r0-privacy-backup/dsh-soul.git`（完整 `.git` 副本）与 `../.tmp/r0-privacy-backup/dsh-soul-before-scrub.bundle`（`git bundle verify` 通过）。需要回滚时用备份恢复 `.git` 或从 bundle 克隆即可回到 `main` @ `77d0d4a…`；由于尚未推送，远端一直保持原状。
+- 旧状态仅保存在工作区外 `E:\_backups\dsh-soul-old-history-2026-12-25\dsh-soul-before-scrub.bundle`（`git bundle verify` 通过，complete history；旧 `.git` 副本已删）。需要回滚时从该 bundle 克隆即可回到旧 `main` @ `77d0d4a…`；远端已于 18:55 +08 强推为 `426e214…`，回滚远端需另行评估。
 
 ## 6. 收尾对比：desktop / web 配置与仓库运行文件哈希
 
@@ -82,4 +81,4 @@
 
 ## 7. 与硬规矩的冲突 / 例外
 
-- 硬规矩 3「单次提交不超过 5 个文件」与计划 §12.4「隐私清理用全新初始提交重建历史」在本项冲突：重建后的单根提交包含全部 **132** 个跟踪文件，必然超过 5 个。本次按计划书优先执行新根提交，并将其视为隐私重建的不可拆分例外；已先本地完成与验证、未推送。R1 起恢复「每次提交 ≤5 个文件、一个提交一个回滚点」。
+- 硬规矩 3「单次提交不超过 5 个文件」与计划 §12.4「隐私清理用全新初始提交重建历史」在本项冲突：重建后的单根提交包含全部 **132** 个跟踪文件，必然超过 5 个。本次按计划书优先执行新根提交，并已在 R0 裁决中被追认为“每次提交 ≤5 文件”的唯一例外；R1 起恢复「每次提交 ≤5 个文件、一个提交一个回滚点」。
