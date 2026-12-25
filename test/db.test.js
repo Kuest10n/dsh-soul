@@ -17,16 +17,16 @@ function columnsOf(db) {
   return db.prepare('PRAGMA table_info(raw_messages)').all().map((c) => c.name);
 }
 
-test('SCHEMA_VERSION=2 且迁移数组含 v1、v2', () => {
-  assert.equal(SCHEMA_VERSION, 2);
-  assert.deepEqual(migrations.map((m) => m.version), [1, 2]);
+test('SCHEMA_VERSION=3 且迁移数组含 v1、v2、v3', () => {
+  assert.equal(SCHEMA_VERSION, 3);
+  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3]);
   for (const m of migrations) assert.equal(typeof m.sql, 'string');
 });
 
-test('新库：顺序执行 v1→v2，user_version=2，raw_messages 含 scope 列（DEFAULT global）', () => {
+test('新库：顺序执行 v1→v3，user_version=3，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
   const db = openDatabase();
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 2);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
     const cols = db.prepare('PRAGMA table_info(raw_messages)').all();
     const scopeCol = cols.find((c) => c.name === 'scope');
     assert.ok(scopeCol, 'raw_messages 必须有 scope 列');
@@ -34,19 +34,23 @@ test('新库：顺序执行 v1→v2，user_version=2，raw_messages 含 scope �
     assert.equal(scopeCol.notnull, 1);
     assert.equal(scopeCol.dflt_value, "'global'");
     // v2 之前就存在的列仍完整保留
-    assert.deepEqual(cols.map((c) => c.name), ['id', 'session_id', 'msg_index', 'role', 'text', 'index_body', 'deleted', 'created_at', 'updated_at', 'scope']);
+    const modeCol = cols.find((c) => c.name === 'mode');
+    assert.ok(modeCol, 'raw_messages 必须有 mode 列');
+    assert.equal(modeCol.dflt_value, "'work'");
+    assert.deepEqual(cols.map((c) => c.name), ['id', 'session_id', 'msg_index', 'role', 'text', 'index_body', 'deleted', 'created_at', 'updated_at', 'scope', 'mode']);
     const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_scope'").get();
     assert.ok(idx, 'scope 过滤索引应存在');
     // 直接 INSERT（不写 scope）由 DEFAULT 填 global
     db.prepare('INSERT INTO raw_messages (session_id, msg_index, role, text, index_body, deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')
       .run('s-def', 0, 'user', '缺省列', tokenize('缺省列').indexBody, NOW, NOW);
     assert.equal(db.prepare("SELECT scope FROM raw_messages WHERE session_id = 's-def'").get().scope, 'global');
+    assert.equal(db.prepare("SELECT mode FROM raw_messages WHERE session_id = 's-def'").get().mode, 'work');
   } finally {
     db.close();
   }
 });
 
-test('旧 v1 库升级到 v2：旧行 scope 回填为 global，可被默认 scope 检索/读取，项目 scope 不可见', () => {
+test('旧 v1 库升级到 v3：旧行 scope 回填为 global、mode 回填为 work，可被默认 scope 检索/读取，项目 scope 不可见', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-db-'));
   const path = join(dir, 'old-v1.db');
   try {
@@ -69,12 +73,14 @@ test('旧 v1 库升级到 v2：旧行 scope 回填为 global，可被默认 scop
     // 用当前代码打开 → 自动迁移 v1→v2
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 2);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
       assert.ok(columnsOf(db).includes('scope'));
-      const rows = db.prepare('SELECT id, text, scope FROM raw_messages').all();
+      assert.ok(columnsOf(db).includes('mode'));
+      const rows = db.prepare('SELECT id, text, scope, mode FROM raw_messages').all();
       assert.equal(rows.length, 1);
       assert.equal(rows[0].text, '旧版本学日语的原话记录');
       assert.equal(rows[0].scope, 'global', '旧行由 DEFAULT 回填为 global');
+      assert.equal(rows[0].mode, 'work', '旧行由 DEFAULT 回填为 work');
       const scopeCol = db.prepare('PRAGMA table_info(raw_messages)').all().find((c) => c.name === 'scope');
       assert.equal(scopeCol.notnull, 1);
       assert.equal(scopeCol.dflt_value, "'global'");
@@ -99,10 +105,10 @@ test('旧 v1 库升级到 v2：旧行 scope 回填为 global，可被默认 scop
       db.close();
     }
 
-    // 再次打开：版本已是 2，迁移幂等（不重复 ALTER）
+    // 再次打开：版本已是 3，迁移幂等（不重复 ALTER）
     const reopened = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 2);
+      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 3);
       assert.equal(reopened.prepare('SELECT count(*) AS n FROM raw_messages').get().n, 2);
     } finally {
       reopened.close();
