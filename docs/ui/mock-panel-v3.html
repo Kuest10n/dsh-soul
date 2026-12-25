@@ -99,6 +99,9 @@
   .ds-soul-root .seg { display: inline-flex; padding: 2px; border: 1px solid var(--soul-line-2); border-radius: 8px; background: var(--soul-page); }
   .ds-soul-root .seg > button { height: 26px; padding: 0 12px; border-radius: 6px; color: var(--soul-ink-3); font-size: 12.5px; }
   .ds-soul-root .seg > button[aria-checked="true"] { background: var(--soul-accent); color: var(--soul-accent-ink); font-weight: 600; }
+  /* 视图筛选走中性选中态：分类栏才是主色填充，两块主色上下相邻会把顶栏压过分类栏。 */
+  .ds-soul-root .seg.seg--view > button { border: 1px solid transparent; }
+  .ds-soul-root .seg.seg--view > button[aria-checked="true"] { background: var(--soul-card); border-color: var(--soul-line-2); color: var(--soul-ink); font-weight: 600; }
   .ds-soul-root .origin { padding: 0 18px 12px; font-size: 12.5px; color: var(--soul-ink-3); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .ds-soul-root .origin b { color: var(--soul-ink-2); font-weight: 600; }
   .ds-soul-root .origin .link { color: var(--soul-accent); font-size: 12.5px; }
@@ -224,7 +227,7 @@
     </div>
 
     <div class="viewbar">
-      <div class="seg" role="radiogroup" aria-label="视图筛选">
+      <div class="seg seg--view" role="radiogroup" aria-label="视图筛选">
         <button type="button" role="radio" aria-checked="true">全部</button>
         <button type="button" role="radio" aria-checked="false">工作</button>
         <button type="button" role="radio" aria-checked="false">角色</button>

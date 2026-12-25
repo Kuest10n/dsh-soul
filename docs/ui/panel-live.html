@@ -48,6 +48,12 @@ const items = [
     id: 103, scope: 'global', content: '示例条目：对外发送正式文件前，先把草稿放一天再读一遍。',
     importance: 2, source: 'user', review: 'approved', version: 1, pinned: false,
     created_at: iso(4320), updated_at: iso(4320), source_session: null, archived: false
+  },
+  // 420px 下这段话会超过三行：用来核对"3 行 + 展开"确实生效（不是按字数猜的）。
+  {
+    id: 104, scope: 'global', content: '示例条目：这段正文用来核对窄宽度下的截断——周二上午先对齐范围，再决定要不要动手；改动超过三个文件时先写一页说明并留出评审时间；发布前留 24 小时观察窗口，回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程；遇到判断依据不足的情况，先问清楚再往下走。',
+    importance: 3, source: 'model', review: 'approved', version: 1, pinned: false,
+    created_at: iso(60), updated_at: iso(60), source_session: 'sess-a1b2c3d4', archived: false
   }
 ];
 
