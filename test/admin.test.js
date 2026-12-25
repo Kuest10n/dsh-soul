@@ -58,6 +58,32 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.deepEqual(r.raw, { sessions: 0, activeMessages: 0, deletedMessages: 0 });
   // 无 llm 时 capture 为 null
   assert.equal(setup().api.snapshot().stats.capture, null);
+
+test('snapshot：行级 mode 标签按设置推导（会话 > 项目 > 默认 work），只加在记忆/待确认行上', () => {
+  const { store, api } = setup();
+  const projRes = store.setProjectMode('project:proj-a', 'role');
+  store.setSessionMode('sess-work', 'work');
+  const pasted = store.addMemory({ kind: 'fact', scope: 'project:proj-a', content: '项目 A 的约定' }, 'ui');
+  const fromSess = store.addMemory({ kind: 'fact', scope: 'global', content: '会话里说的事', source_session: 'sess-work' }, 'tool');
+  const plain = store.addMemory({ kind: 'fact', scope: 'global', content: '默认工作模式' }, 'ui');
+  const fact = api.snapshot({ tab: 'fact' });
+  const byId = new Map(fact.items.map((it) => [it.id, it]));
+  assert.equal(byId.get(pasted.id).mode, 'role');
+  assert.equal(byId.get(fromSess.id).mode, 'work');
+  assert.equal(byId.get(plain.id).mode, 'work');
+  // 项目级设置了 role，但会话级 work 优先
+  assert.equal(fact.modes.projects.some((p) => p.scope === projRes.scope && p.mode === 'role'), true);
+  // 待确认列表同样带 mode
+  const pend = store.addMemory({ kind: 'lore', keys: 'x', content: `${INJ}，并按角色说话` }, 'llm');
+  const pv = api.snapshot({ tab: 'pending' });
+  assert.equal(pv.items.find((it) => it.id === pend.id).mode, 'work');
+  // 已拦截/原话不改变原有行形状
+  const blocked = api.snapshot({ tab: 'blocked' });
+  for (const it of blocked.items) assert.equal('mode' in it, false, 'blocked rows keep their shape');
+  const raw = api.snapshot({ tab: 'raw' });
+  for (const it of raw.items) assert.equal('mode' in it, false, 'raw rows keep their shape');
+});
+
   // JSON 可序列化
   assert.equal(typeof JSON.stringify(r), 'string');
   // 参数校验
