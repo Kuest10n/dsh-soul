@@ -190,14 +190,24 @@
   .ds-soul-root .mgroup--danger { border-color: color-mix(in srgb, var(--soul-red) 45%, transparent); }
   .ds-soul-root .mgroup--danger .mgroup__t { color: var(--soul-red); }
 
+  .ds-soul-root .filters-demo { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; max-width: 560px; }
+  .ds-soul-root .filters-demo .result { color: var(--soul-ink-3); font-size: 12.5px; align-self: center; }
+  .ds-soul-root .filters-demo .menu { position: static; margin-top: 6px; box-shadow: none; }
+  .ds-soul-root .menu__chk { display: flex; align-items: center; gap: 8px; padding: 7px 10px; color: var(--soul-ink-2); font-size: 13px; cursor: pointer; }
+  .ds-soul-root .bx { width: 14px; height: 14px; border: 1px solid var(--soul-line-2); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: transparent; }
+  .ds-soul-root .bx--on { background: var(--soul-accent); border-color: var(--soul-accent); color: #fff; }
+
   /* 类型下拉展开态要给菜单留出空间（根容器 overflow:hidden，面板高度随内边距长） */
   .ds-soul-root #v-type-menu .pane { padding-bottom: 8px; }
+  .ds-soul-root .filters-demo .ctl { height: 32px; }
+  .ds-soul-root .sel-wrap--multi::after { top: 17px; margin-top: -3px; }
   /* 这一张只要把菜单画出来，菜单按流排布，避免被根容器裁掉 */
   .ds-soul-root #v-type-menu .menu { position: static; margin-top: 8px; box-shadow: none; }
   .ds-soul-root #v-type-menu .sel-wrap::after { top: 17px; margin-top: -3px; }
 
   /* 视图切换 */
   .view { display: none; }
+  body[data-view="filters"] #v-filters,
   body[data-view="dialog-new"] #v-dialog-new,
   body[data-view="type-menu"] #v-type-menu,
   body[data-view="dialog-edit"] #v-dialog-edit,
@@ -263,6 +273,26 @@
             <span class="spacer"></span>
             <button class="btn-primary">保存</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- F. 范围多选筛选项 -->
+    <div class="view" id="v-filters">
+      <div class="pane">
+        <p class="lead">范围筛选改为多选：全局与各项目可以同时选，选中的范围取并集。</p>
+        <div class="filters-demo">
+          <input class="ctl" style="flex:1 1 200px" placeholder="搜索记忆…">
+          <div class="sel-wrap sel-wrap--multi" style="position:relative;max-width:220px">
+            <button class="ctl" style="text-align:left">范围：全部项目</button>
+            <div class="menu menu--check">
+              <label class="menu__chk"><span class="bx bx--on">✓</span>全局</label>
+              <label class="menu__chk"><span class="bx bx--on">✓</span>项目 A</label>
+              <label class="menu__chk"><span class="bx"></span>项目 B</label>
+            </div>
+          </div>
+          <div class="sel-wrap" style="max-width:150px"><select class="ctl"><option>最近更新</option></select></div>
+          <span class="result" style="margin-left:auto">共 18 条</span>
         </div>
       </div>
     </div>

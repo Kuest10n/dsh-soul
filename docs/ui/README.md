@@ -4,7 +4,7 @@
 
 | 文件 | 是什么 | 怎么打开 |
 | --- | --- | --- |
-| `mock-panel-v4.html` | v4 设计小样：对话框（新建/编辑/类型下拉）、待确认与已拦截、选择会话、诊断信息、维护区；`?view=dialog-new\|type-menu\|dialog-edit\|pending\|sessions\|diag\|maint` | 直接双击 |
+| `mock-panel-v4.html` | v4 设计小样：对话框（新建/编辑/类型下拉）、待确认与已拦截、选择会话、诊断信息、维护区；`?view=dialog-new\|type-menu\|dialog-edit\|pending\|sessions\|diag\|maint\|filters` | 直接双击 |
 | `mock-panel-v3.html` | v3 设计小样（当前定稿方向）：DSH 宿主题取色、分区卡、顶部视图筛选；`?w=` 宽度、`?view=main\|folds\|states` 三个版面 | 直接双击 |
 | `mock-panel.html` | 改版设计小样（纯静态，独立写死样式，用来定稿视觉），支持 `?w=420/600/720` | 直接双击 |
 | `legacy-panel.html` | 改版**前**的交付样子（真实旧样式与结构的快照，合成数据） | 直接双击 |
@@ -90,3 +90,4 @@ node scripts/ui-mock/scan-docs.mjs
 - `shots/mock4-sessions.png`：v4 选择会话。
 - `shots/mock4-diag.png`：v4 诊断信息。
 - `shots/mock4-maint.png`：v4 维护区（含危险操作组）。
+- `shots/mock4-filters.png`：v4 范围多选筛选项（选中的范围取并集）。
