@@ -387,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 594, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys');
+  assert.equal(zk.length, 598, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -664,7 +664,7 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   const statuses = findAll(tree, (n) => n.props.role === 'status');
   assert.ok(statuses.length >= 1);
   // the first effect injects the stylesheet (ensureStyles is idempotent)
-  assert.equal(record.effects.length, 7, 'ensureStyles + initial load + poll + timer cleanup + modal focus + search debounce + category measurement');
+  assert.equal(record.effects.length, 8, 'ensureStyles + card clamp measuring + initial load + poll + timer cleanup + modal focus + search debounce + category measurement');
   record.effects[0].fn();
   assert.equal(win.document.head.children.length, 1);
   assert.equal(win.document.head.children[0].id, 'ds-soul-style');
@@ -1527,17 +1527,19 @@ test('app: buildParams builds whitelisted panel queries per tab', () => {
   const appObj = DS.app.create(React, React.createElement);
   const base = { tab: 'profile', page: 1, query: '', scope: 'all', status: 'active', kind: 'all', session: null };
   // memory tab: status always, scope/kind/query/session omitted when neutral
-  same(appObj.buildParams(base), { tab: 'profile', page: 1, pageSize: 50, status: 'active' });
+  same(appObj.buildParams(base), { tab: 'profile', page: 1, pageSize: 50, status: 'active', sort: 'updated' });
   // memory tab: everything set
-  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', page: 3, query: '茶', scope: 'project:E:/a', status: 'stale', kind: 'fact', session: 's-1' })), { tab: 'lore', page: 3, pageSize: 50, query: '茶', status: 'stale', scope: 'project:E:/a' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', page: 3, query: '茶', scope: 'project:E:/a', status: 'stale', kind: 'fact', session: 's-1' })), { tab: 'lore', page: 3, pageSize: 50, query: '茶', status: 'stale', scope: 'project:E:/a', sort: 'updated' });
+  // 排序只跟着会用到它的标签走
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', sort: 'importance' })), { tab: 'lore', page: 1, pageSize: 50, status: 'active', sort: 'importance' });
   // pending: status never sent; scope + kind + query sent
   same(appObj.buildParams(Object.assign({}, base, { tab: 'pending', page: 2, kind: 'profile', scope: 'global', query: 'x', status: 'archived' })), { tab: 'pending', page: 2, pageSize: 50, query: 'x', scope: 'global', kind: 'profile' });
   same(appObj.buildParams(Object.assign({}, base, { tab: 'pending' })), { tab: 'pending', page: 1, pageSize: 50 });
   // blocked: query only
   same(appObj.buildParams(Object.assign({}, base, { tab: 'blocked', query: 'sk-', scope: 'global', kind: 'fact', status: 'archived' })), { tab: 'blocked', page: 1, pageSize: 50, query: 'sk-' });
   // raw: status + session + query, no scope/kind
-  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'archived', session: 'sess-9', scope: 'global', kind: 'fact' })), { tab: 'raw', page: 1, pageSize: 50, status: 'archived', session: 'sess-9' });
-  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'active' })), { tab: 'raw', page: 1, pageSize: 50, status: 'active' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'archived', session: 'sess-9', scope: 'global', kind: 'fact' })), { tab: 'raw', page: 1, pageSize: 50, status: 'archived', session: 'sess-9', sort: 'updated' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'active' })), { tab: 'raw', page: 1, pageSize: 50, status: 'active', sort: 'updated' });
 });
 
 test('app: validateMemoryForm enforces content, importance, keys, scope and JSON data', () => {
@@ -2059,4 +2061,39 @@ test('v3: the skin carries the new copy keys in both languages', () => {
     assert.ok(MESSAGES.en[k], 'en ' + k);
   }
   assert.equal(Object.keys(MESSAGES.zh).length, Object.keys(MESSAGES.en).length);
+});
+
+test('v3: 视图筛选与排序 —— 中性选中态只给视图筛选，排序下拉按标签给出可选项', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const item = mem({ id: 1, content: '示例条目：一句话。' });
+  const s = snapOf(DS, { tab: 'profile', items: [item] });
+
+  const tree = appObj.View(baseC(win, { tab: 'profile', snap: s }));
+  // 视图筛选容器带 --view 修饰类，模式分段控件不带：两者不能共用同一个选中态。
+  const viewSeg = findAll(tree, (n) => n.props && n.props.role === 'radiogroup' && n.props['aria-label'] === tr('ui.viewGroup'))[0];
+  assert.ok(viewSeg.props.className.includes('ds-soul-seg--view'));
+  const radios = findAll(tree, (n) => n.props && n.props.role === 'radio' && n.props['aria-checked'] === 'true');
+  const viewOn = radios.filter((n) => String(n.props.className).includes('ds-soul-seg__item--on'));
+  assert.equal(viewOn.length, 1, '视图筛选同时只有一个选中项');
+
+  // 排序下拉：记忆标签三项，原话标签两项（原话没有重要度）
+  const sortSel = () => findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.sort'))[0];
+  const memSort = sortSel();
+  assert.ok(memSort, '记忆标签有排序下拉');
+  assert.equal(memSort.props.value, 'updated', '默认最近更新');
+  same(memSort.props.children.map((o) => o.props.value), ['updated', 'created', 'importance']);
+
+  const rawTree = appObj.View(baseC(win, { tab: 'raw', snap: snapOf(DS, { tab: 'raw', items: [] }) }));
+  const rawSort = findAll(rawTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.sort'))[0];
+  assert.ok(rawSort, '原话标签也有排序下拉');
+  same(rawSort.props.children.map((o) => o.props.value), ['updated', 'created']);
+
+  // 待确认标签不给排序：先来先审是它的语义
+  const pendTree = appObj.View(baseC(win, { tab: 'pending', snap: snapOf(DS, { tab: 'pending', items: [] }) }));
+  assert.equal(findAll(pendTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.sort')).length, 0);
 });
