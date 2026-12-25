@@ -208,7 +208,7 @@ function baseC(win, over = {}) {
     t: tr, lang: 'zh', tab: 'profile', snap: null, loading: true, refreshing: false, error: null, stale: false,
     busy: null, modal: null, toasts: [], queryDraft: '', query: '', scope: 'all', status: 'active', kind: 'all',
     session: null, selectedIds: [], exportSensitive: false, importText: '',
-    onRefresh() {}, onTabClick() {}, toggleLang() {}, closeModal() {}, confirmOk() {}, toggleModalCheck() {},
+    onPin() {}, onArchive() {}, onUnarchive() {}, onRefresh() {}, onTabClick() {}, toggleLang() {}, closeModal() {}, confirmOk() {}, toggleModalCheck() {},
     dismissToast() {}, setFormField() {}
   }, over);
 }
@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 627, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
+  assert.equal(zk.length, 626, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -805,12 +805,15 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   const cards = findByClass(tree, 'ds-soul-card');
   assert.equal(cards.length, 2);
   assert.equal(cards[1].props.className.includes('ds-soul-card--archived'), true);
-  // 卡片动作收口：编辑详情 / 查看原话 / 历史；彻底删除只在已归档上出现
-  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.editDetail') + ' #11').length, 1);
+  // 卡片动作：编辑 / 查看原话 / 归档 / 历史；彻底删除只在已归档上出现（红字）
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.edit') + ' #11').length, 1);
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.viewRaw') + ' #11').length, 1);
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #12').length, 1);
-  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.archive') + ' #11').length, 0, '归档不再占卡片位置');
-  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.pin') + ' #11').length, 0, '置顶不再占卡片位置');
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.archive') + ' #11').length, 1, '归档回到卡片上');
+  const stars = findAll(tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-star--act') !== -1);
+  assert.equal(stars.length, 2, '星标是按钮');
+  assert.equal(stars[0].props['aria-pressed'], 'true', '已置顶卡片的星标按下态');
+  assert.equal(stars[1].props['aria-pressed'], 'false');
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.history') + ' #11').length, 1);
   // A single page does not repeat the page number: the count line says "共 2 条".
   assert.ok(text.includes(tr('ui.count', { n: 2 })));
@@ -1696,7 +1699,7 @@ test('M5-D app: 归档/彻底删除、待确认已处理视图、去重原因只
   assert.equal(findByClass(tree, 'ds-soul-card--archived').length, 1);
   const purge8 = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #8');
   assert.equal(purge8.length, 1);
-  assert.ok(purge8[0].props.className.includes('ds-soul-btn--danger-solid'));
+  assert.ok(purge8[0].props.className.includes('ds-soul-act--danger'), '彻底删除是红字按钮');
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #7').length, 0);
   let purgedId = null;
   tree = appObj.View(baseC(win, { tab: 'fact', snap: s, onPurge(it) { purgedId = it.id; } }));
