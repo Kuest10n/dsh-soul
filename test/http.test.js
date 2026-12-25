@@ -108,7 +108,7 @@ test('GET /panel：回环请求 200、统一响应头、snapshot 形状；id= �
   assert.equal(body.items[0].content, '用户喜欢喝乌龙茶');
   assert.equal(body.total, 1);
   assert.equal(typeof body.stats.counts.fact, 'number');
-  assert.deepEqual(body.stats.counts, { profile: 0, lore: 0, fact: 1, episode: 0, raw: 0 });
+  assert.deepEqual(body.stats.counts, { profile: 0, lore: 0, fact: 1, episode: 0, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
   assert.equal(body.stats.pending, 0);
   assert.equal(typeof body.stats.stale, 'number');
   assert.equal(body.stats.dbSizeBytes, null, ':memory: 库没有文件大小（文件库时是字节数）');

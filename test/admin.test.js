@@ -43,7 +43,8 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.deepEqual(r.tabs.map((t) => t.key), ADMIN_TABS);
   assert.deepEqual(r.tabs.map((t) => t.label), ['画像', '世界书', '事实', '摘要', '原话', '待确认', '已拦截']);
   for (const t of r.tabs) assert.equal(t.count, 0);
-  assert.deepEqual(r.stats.counts, { profile: 0, lore: 0, fact: 0, episode: 0, raw: 0 });
+  // 类型白名单扩到八个键：四个新键（rule/preference/lesson/summary）从这里开始出现在计数里。
+  assert.deepEqual(r.stats.counts, { profile: 0, lore: 0, fact: 0, episode: 0, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
   assert.equal(r.stats.pending, 0);
   assert.equal(r.stats.blocked, 0);
   assert.equal(r.stats.stale, 0);
@@ -1205,6 +1206,24 @@ test('snapshot：排序（最近更新 / 最近创建 / 重要度），非法的
   assert.deepEqual(ids(api.snapshot({ tab: 'fact', sort: 'created' })), [c.id, b.id, a.id]);
 
   const bad = api.snapshot({ tab: 'fact', sort: 'bogus' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'invalid');
+});
+
+test('add：类型白名单接受四个新键（协作规范 / 用户偏好 / 经验教训 / 会话摘要）', async () => {
+  const { ADMIN_CREATABLE_KINDS } = await import('../lib/admin.js');
+  assert.deepEqual([...ADMIN_CREATABLE_KINDS], ['rule', 'preference', 'lore', 'lesson', 'summary']);
+  const { api } = setup();
+  for (const kind of ADMIN_CREATABLE_KINDS) {
+    // lore 必须有 keys；其余类型只给正文。
+    const extra = kind === 'lore' ? { keys: '示例键,第二个键' } : {};
+    const r = api.add(Object.assign({ kind, scope: 'global', content: `测试 ${kind} 正文` }, extra));
+    assert.equal(r.ok, true, `kind=${kind} 应可新增`);
+  }
+  // 旧键仍然可读可查，但不在可新建清单里：fact 迁移后只读，episode 是废弃旧键，不得复用。
+  assert.equal(ADMIN_CREATABLE_KINDS.includes('fact'), false);
+  assert.equal(ADMIN_CREATABLE_KINDS.includes('episode'), false);
+  const bad = api.add({ kind: 'bogus', scope: 'global', content: 'x' });
   assert.equal(bad.ok, false);
   assert.equal(bad.error, 'invalid');
 });
