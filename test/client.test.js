@@ -217,6 +217,69 @@ function snapOf(DS, over = {}) {
   return DS.util.normalizeSnapshot(rawSnapshot(over));
 }
 
+/**
+ * A minimal stateful hook runtime: setters re-render the same Panel, and effects whose deps
+ * changed run (with cleanup) between renders. Enough to exercise debounce/timer behaviour
+ * without React.
+ */
+function statefulPanel(win, DS) {
+  const states = []; const refs = []; const effectMeta = [];
+  let stateI = 0; let refI = 0; let tree = null; let pendingEffects = []; let dirty = false; let rendering = false; let runPanel = null;
+  function refreshNow() {
+    if (!runPanel) return;
+    rendering = true;
+    try {
+      let loops = 0;
+      do {
+        dirty = false; stateI = 0; refI = 0; pendingEffects = [];
+        tree = runPanel();
+        const effects = pendingEffects; pendingEffects = [];
+        for (let i = 0; i < effects.length; i++) {
+          const prev = effectMeta[i];
+          const next = effects[i].deps;
+          const changed = !prev || !prev.deps || !next || prev.deps.length !== next.length
+            || prev.deps.some((v, j) => !Object.is(v, next[j]));
+          if (!changed) continue;
+          if (prev && typeof prev.cleanup === 'function') prev.cleanup();
+          const cleanup = effects[i].fn();
+          effectMeta[i] = { deps: next, cleanup };
+        }
+      } while (dirty && ++loops < 25);
+    } finally {
+      rendering = false;
+    }
+    return tree;
+  }
+  const React = {
+    createElement: h,
+    useState(init) {
+      const i = stateI++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      const set = (v) => {
+        const next = typeof v === 'function' ? v(states[i]) : v;
+        if (Object.is(next, states[i])) return;
+        states[i] = next;
+        if (rendering) dirty = true; else refreshNow();
+      };
+      return [states[i], set];
+    },
+    useRef(init) {
+      const i = refI++;
+      if (!(i in refs)) refs[i] = { current: init };
+      return refs[i];
+    },
+    useEffect(fn, deps) { pendingEffects.push({ fn, deps }); },
+    useCallback(fn) { return fn; },
+    useMemo(fn) { return fn(); }
+  };
+  const appObj = DS.app.create(React, React.createElement);
+  runPanel = () => appObj.Panel({});
+  refreshNow();
+  return { get tree() { return tree; }, refresh: refreshNow };
+}
+
+const flush = () => new Promise((r) => setImmediate(r));
+
 /* =====================================================================
  * 1. helpers: styles / i18n / api (source modules in a vm sandbox)
  * ===================================================================== */
@@ -324,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 558, 'exact key count after M5-D additions + R1 mode keys');
+  assert.equal(zk.length, 581, 'exact key count after M5-D additions + R1 mode keys + the panel-redesign ui.*/mode.*Short keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -579,13 +642,17 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   const text = textOf(tree);
   const tr = DS.i18n.makeTranslator('zh');
   assert.ok(text.includes(tr('title')), 'title is rendered');
-  assert.ok(text.includes(tr('subtitle')), 'subtitle is rendered');
+  // The redesign drops the explainer paragraph: the status dot under the title says it in one word.
+  assert.equal(text.includes(tr('subtitle')), false, 'subtitle paragraph is gone');
+  assert.ok(text.includes(tr('ui.statusLoading')), 'loading status sits next to the title');
   assert.ok(text.includes(tr('state.loading')), 'initial loading state is announced');
-  assert.ok(text.includes(tr('lang.switch')), 'language toggle is present');
+  // The language toggle moved into the settings fold, which only exists once a snapshot arrived.
+  assert.equal(text.includes(tr('lang.switch')), false, 'loading screen has no folds yet');
 
   const tabs = findAll(tree, (n) => n.props.role === 'tab');
   assert.equal(tabs.length, 7, 'all 7 tabs exist during loading');
   same(tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
+  same(tabs.map((t) => t.props.className.split(' ')[0]), Array(7).fill('ds-soul-cat'), 'categories are the new strip, not pill tabs');
   assert.equal(tabs.filter((t) => t.props['aria-selected'] === 'true').length, 1);
   assert.equal(tabs[0].props['aria-selected'], 'true');
   assert.ok(tabs[0].props['aria-label'].includes(tr('tab.profile')));
@@ -597,7 +664,7 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   const statuses = findAll(tree, (n) => n.props.role === 'status');
   assert.ok(statuses.length >= 1);
   // the first effect injects the stylesheet (ensureStyles is idempotent)
-  assert.equal(record.effects.length, 5, 'ensureStyles + initial load + poll + timer cleanup + modal focus');
+  assert.equal(record.effects.length, 7, 'ensureStyles + initial load + poll + timer cleanup + modal focus + search debounce + category measurement');
   record.effects[0].fn();
   assert.equal(win.document.head.children.length, 1);
   assert.equal(win.document.head.children[0].id, 'ds-soul-style');
@@ -618,7 +685,7 @@ test('app: Panel picks up language from localStorage and falls back to detectLan
   appObj = enWin.DS.app.create(React, React.createElement);
   tree = appObj.Panel({});
   assert.ok(textOf(tree).includes(trEn('title')));
-  assert.ok(textOf(tree).includes(trEn('act.refresh')));
+  assert.ok(findAll(tree, (n) => n.type === 'button' && n.props.title === trEn('act.refresh')).length === 1, 'refresh button keeps its localised title');
   const tabs = findAll(tree, (n) => n.props.role === 'tab');
   assert.equal(tabs[0].props['aria-label'], trEn('tabs.count', { tab: trEn('tab.profile'), count: 0 }));
 });
@@ -745,7 +812,8 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unpin') + ' #11').length, 1);
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unarchive') + ' #12').length, 1);
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.history') + ' #11').length, 1);
-  assert.ok(text.includes(tr('result.line', { total: 2, page: 1, pages: 1 })));
+  // A single page does not repeat the page number: the count line says "共 2 条".
+  assert.ok(text.includes(tr('ui.count', { n: 2 })));
   // scope filter options include the derived project scope
   const scopeSelect = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'));
   assert.equal(scopeSelect.length, 1);
@@ -925,28 +993,42 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   const s = snapOf(DS);
   const tree = appObj.View(baseC(win, { snap: s }));
   const text = textOf(tree);
-  // header meta
-  assert.ok(text.includes(tr('meta.lastRefresh', { at: DS.util.fmtTime(s.generatedAt) })));
-  assert.ok(text.includes(tr('meta.strictReview') + ' · ' + tr('meta.strictOff')));
-  assert.ok(text.includes(tr('settings.capture') + ' · ' + tr('settings.configuredYes')));
+  // header: title + one-word status; the old meta row (last refresh / strict review / capture)
+  // is gone — those facts live in the settings fold now.
+  assert.ok(text.includes(tr('ui.statusOk')));
+  assert.equal(text.includes(tr('meta.lastRefresh', { at: DS.util.fmtTime(s.generatedAt) })), false);
+  // mode bar: segmented control, the override entry and the origin line
+  assert.ok(text.includes(tr('mode.work')) && text.includes(tr('mode.role')));
+  assert.ok(text.includes(tr('ui.sessionSwitch')));
+  assert.ok(text.includes(tr('ui.source')));
+  const segs = findAll(tree, (n) => n.props.role === 'radio');
+  assert.equal(segs.length, 2);
+  assert.equal(segs.filter((n) => n.props['aria-checked'] === 'true').length, 1);
+  // category strip is a tablist with seven categories
+  assert.equal(findByClass(tree, 'ds-soul-cats').length, 1);
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
   // stats bar: 10 cells with counts + formatted db size
   const stats = findByClass(tree, 'ds-soul-stat');
   assert.equal(stats.length, 10);
   assert.ok(text.includes(DS.util.fmtBytes(2048)));
-  // read-only settings block (details/summary) with note; no invented settings-save button
+  // three folds at the bottom; settings and maintenance live inside them, closed by default
+  const folds = findByClass(tree, 'ds-soul-fold');
+  assert.equal(folds.length, 3);
+  same(folds.map((f) => textOf(findAll(f, (n) => n.type === 'summary')[0])), [tr('act.settings'), tr('mode.title'), tr('ui.footerFold')]);
+  assert.equal(folds.filter((f) => f.props.open === true).length, 0, 'folds start closed');
+  assert.ok(text.includes(tr('lang.switch')), 'language toggle moved into the settings fold');
+  // read-only settings block with note; no invented settings-save button
   const settings = findByClass(tree, 'ds-soul-settings');
   assert.equal(settings.length, 1);
-  const summary = findAll(settings[0], (n) => n.type === 'summary');
-  assert.equal(summary.length, 1);
-  assert.equal(textOf(summary[0]), tr('act.settings'));
   assert.ok(text.includes(tr('settings.note')));
   assert.ok(text.includes('C:/data/soul.db'));
   assert.ok(text.includes(tr('settings.autoValue')));
+  assert.ok(text.includes(tr('meta.strictOff')), 'strict-review state is reported by the settings grid');
   // footer: export/import/maintenance with expected buttons
   const footer = findByClass(tree, 'ds-soul-maint');
   assert.equal(footer.length, 1);
   const ftext = textOf(footer[0]);
-  assert.ok(ftext.includes(tr('footer.title')));
+  assert.ok(ftext.includes(tr('ui.footerFoldHint')), 'the maintenance fold explains itself in one line');
   assert.ok(ftext.includes(tr('footer.exportTitle')));
   assert.ok(ftext.includes(tr('footer.importTitle')));
   assert.ok(ftext.includes(tr('raw.maintenance')));
@@ -1002,6 +1084,101 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   const busyTree = appObj.View(baseC(win, { snap: s, busy: 'update', refreshing: true }));
   const busyLive = findAll(busyTree, (n) => n.props.role === 'status' && typeof n.props.children === 'string');
   assert.ok(busyLive.some((n) => n.props.children === tr('confirm.busy')));
+});
+
+test('app: resolveMode/healthOf/shortSession — the rules the new header and mode bar display', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const snap = snapOf(DS);
+  // No project settings: global default is 工作, and nothing can be switched from the header.
+  same(DS.app.resolveMode(snap, 'all'), { source: 'global', mode: 'work', scope: null, canSwitch: false });
+  // Exactly one project setting applies even when the list is not filtered to that scope.
+  const one = snapOf(DS, { modes: { projects: [{ scope: 'project:A', mode: 'role' }], sessions: [] } });
+  same(DS.app.resolveMode(one, 'all'), { source: 'project', mode: 'role', scope: 'project:A', canSwitch: true });
+  // Two project settings: only the filtered scope counts, otherwise the global default stands.
+  const two = snapOf(DS, { modes: { projects: [{ scope: 'project:A', mode: 'role' }, { scope: 'project:B', mode: 'work' }], sessions: [] } });
+  same(DS.app.resolveMode(two, 'all'), { source: 'global', mode: 'work', scope: null, canSwitch: false });
+  same(DS.app.resolveMode(two, 'project:B'), { source: 'project', mode: 'work', scope: 'project:B', canSwitch: true });
+  // Malformed rows from a hostile host are dropped by the normaliser and cannot flip the mode.
+  const bad = snapOf(DS, { modes: { projects: [{ scope: 'project:A', mode: 'nonsense' }, { mode: 'role' }], sessions: [{ mode: 'role' }] } });
+  assert.equal(bad.modes.projects.length, 0);
+  assert.equal(bad.modes.sessions.length, 0);
+  same(DS.app.resolveMode(bad, 'project:A'), { source: 'global', mode: 'work', scope: null, canSwitch: false });
+
+  // health drives the dot: error > loading > stale > ok
+  assert.equal(DS.app.healthOf({ error: { ok: false } }), 'error');
+  assert.equal(DS.app.healthOf({ error: { ok: false }, snap: snap }), 'error');
+  assert.equal(DS.app.healthOf({ snap: null }), 'loading');
+  assert.equal(DS.app.healthOf({ snap: snap, stale: true }), 'stale');
+  assert.equal(DS.app.healthOf({ snap: snap }), 'ok');
+
+  // session ids are shown by their tail; short ids stay intact
+  assert.equal(DS.app.shortSession('sess-a1b2c3d4'), '\u2026b2c3d4');
+  assert.equal(DS.app.shortSession('s-1'), 's-1');
+  assert.equal(DS.app.shortSession(null), '');
+  assert.equal(DS.app.needsClamp('x'.repeat(300)), true);
+  assert.equal(DS.app.needsClamp('a\nb\nc'), false);
+});
+
+test('app: search debounces 300ms and Esc clears the query (redesign)', async () => {
+  const { win, DS } = loadBundle();
+  const urls = [];
+  win.fetch = async (url) => {
+    urls.push(String(url));
+    return { status: 200, ok: true, text: async () => JSON.stringify({ ok: true, tab: 'profile', items: [], total: 0 }) };
+  };
+  const timers = [];
+  win.setTimeout = (fn, ms) => { timers.push({ fn, ms, cancelled: false }); return timers.length - 1; };
+  win.clearTimeout = (id) => { if (timers[id]) timers[id].cancelled = true; };
+  const rt = statefulPanel(win, DS);
+  await flush();
+  assert.equal(urls.length, 1, 'initial load fetches once');
+  const searchInput = () => findAll(rt.tree, (n) => n.type === 'input' && n.props.type === 'search')[0];
+
+  searchInput().props.onChange({ target: { value: 'ab' } });
+  await flush();
+  assert.equal(urls.length, 1, 'keystrokes alone never hit the network');
+  const armed = timers.filter((t) => t.ms === 300);
+  assert.equal(armed.length, 1, 'one debounce timer, armed at 300ms');
+  assert.equal(armed[0].cancelled, false);
+
+  armed[0].fn();
+  await flush();
+  assert.equal(urls.length, 2, 'the timer applies the query');
+  assert.ok(urls[1].includes('query=ab'));
+
+  searchInput().props.onChange({ target: { value: 'abc' } });
+  await flush();
+  const before = urls.length;
+  searchInput().props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  await flush();
+  assert.equal(searchInput().props.value, '', 'Esc empties the box');
+  assert.ok(urls.length > before, 'clearing refetches');
+  assert.equal(urls[urls.length - 1].includes('query='), false, 'the refetch has no query filter');
+});
+
+test('app: the redesign gives empty and failed states their own blocks', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  const empty = snapOf(DS, { tab: 'profile', items: [], total: 0, pages: 0 });
+  const emptyTree = appObj.View(baseC(win, { tab: 'profile', snap: empty }));
+  const emptyBox = findByClass(emptyTree, 'ds-soul-empty');
+  assert.equal(emptyBox.length, 1);
+  assert.equal(textOf(findByClass(emptyBox[0], 'ds-soul-empty__title')[0]), tr('state.empty'));
+  assert.ok(textOf(emptyBox[0]).includes(tr('state.emptyHint')));
+
+  const errTree = appObj.View(baseC(win, { snap: null, loading: false, error: { ok: false, error: 'network', status: 0 } }));
+  const state = findByClass(errTree, 'ds-soul-state');
+  assert.equal(state.length, 1, 'a failed first load owns the body');
+  assert.equal(textOf(findByClass(state[0], 'ds-soul-state__title')[0]), tr('state.errorTitle'));
+  assert.ok(textOf(state[0]).includes(tr('error.network')));
+  assert.equal(findAll(state[0], (n) => n.type === 'button' && textOf(n) === tr('state.retry')).length, 1);
 });
 
 test('app: View modals — confirm gating, report, edit/add/release/history/sensitive forms', () => {
