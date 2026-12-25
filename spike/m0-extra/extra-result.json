@@ -1,0 +1,72 @@
+{
+  "when": "2026-12-24T16:19:54.496Z",
+  "node": "v24.22.3",
+  "platform": "win32",
+  "config": {},
+  "imports": {
+    "zod": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package 'zod' imported from <workspace>\\dsh-soul\\spike\\m0-extra\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    },
+    "schemastery": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package 'schemastery' imported from <workspace>\\dsh-soul\\spike\\m0-extra\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    },
+    "@deepseek-ai/cordis": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package '@deepseek-ai/cordis' imported from <workspace>\\dsh-soul\\spike\\m0-extra\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    },
+    "yaml": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package 'yaml' imported from <workspace>\\dsh-soul\\spike\\m0-extra\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    }
+  },
+  "dup": {
+    "first": {
+      "ok": true,
+      "disposeType": "function"
+    },
+    "second": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "tool \"soul_probe_dup_x\" is already registered (for a per-agent variant, register through that agent's `agent.ctx` instead)"
+      }
+    },
+    "firstDispose": "ok"
+  },
+  "dataDir": {
+    "ok": true,
+    "dir": "C:\\Users\\<user>\\.dsh\\state\\dsh-soul-probe",
+    "file": "C:\\Users\\<user>\\.dsh\\state\\dsh-soul-probe\\write-test.txt"
+  },
+  "ctxOwnPropKeys": [
+    "fiber"
+  ],
+  "ctxProtoKeys": [],
+  "presence": {
+    "configEditor": "object",
+    "credentials": "object",
+    "workingDirectory": "object",
+    "webServer": "object",
+    "storageDomain": "object",
+    "sessionQuery": "object",
+    "pluginManager": "object"
+  }
+}

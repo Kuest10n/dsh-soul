@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Soul Memory",
+    "description": "Soul Memory is a local-first long-term memory plugin for DSH agents: memories live in a local SQLite database, with automatic memory notes, original-quote lookup, approval of pending items, and a management panel."
+  }
+}

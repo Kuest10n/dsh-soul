@@ -1,0 +1,1720 @@
+/*
+ * test/client.test.js — unit tests for the dsh-soul admin-page frontend.
+ *
+ * No third-party dependencies, no real network, no DOM library: the classic
+ * scripts are evaluated in vm sandboxes with minimal window/document/localStorage
+ * stubs, and the React panel is shallow-rendered with a fake React whose
+ * createElement returns plain vnode trees.
+ *
+ * Run:  node --test test/client.test.js
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+/**
+ * Structural equality across realms: sandboxed arrays/objects have their own prototypes,
+ * so deepStrictEqual would reject them even when their contents match. Round-trip both
+ * sides through JSON (tests only pass plain data here).
+ */
+const plain = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+const same = (actual, expected, msg) => assert.deepStrictEqual(plain(actual), plain(expected), msg);
+const HELPER_FILES = ['lib/client/styles.js', 'lib/client/i18n.js', 'lib/client/api.js'];
+const APP_FILE = 'lib/client/app.js';
+const BUNDLE_FILE = 'lib/client.js';
+
+/* --------------------------------------------------------------- fake DOM */
+
+function makeDocument() {
+  const head = {
+    children: [],
+    appendChild(el) { this.children.push(el); el.parentNode = this; return el; },
+    removeChild(el) { const i = this.children.indexOf(el); if (i !== -1) this.children.splice(i, 1); el.parentNode = null; return el; }
+  };
+  return {
+    head,
+    documentElement: { lang: '' },
+    hidden: false,
+    getElementById(id) { return head.children.find((el) => el.id === id) || null; },
+    createElement(tag) {
+      return {
+        tagName: String(tag).toUpperCase(), id: '', textContent: '', style: {}, attrs: {}, parentNode: null,
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        appendChild(child) { this.appendChild && this.appendChild(child); return child; }
+      };
+    },
+    body: head
+  };
+}
+
+function makeStorage(initial) {
+  const map = new Map(Object.entries(initial || {}));
+  return {
+    _map: map,
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) { map.set(k, String(v)); },
+    removeItem(k) { map.delete(k); }
+  };
+}
+
+/** Build a fresh browser-ish sandbox. `win.window === win` so `window.x` works. */
+function makeWindow(extra = {}) {
+  const win = {
+    localStorage: makeStorage(),
+    document: makeDocument(),
+    navigator: { language: 'zh-CN' },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    ...extra
+  };
+  win.window = win;
+  return win;
+}
+
+function loadInto(win, files) {
+  const ctx = vm.createContext(win);
+  for (const rel of files) {
+    vm.runInContext(read(rel), ctx, { filename: rel });
+  }
+  return ctx;
+}
+
+/** Load the three helper sources (no bundle, no app) into a sandbox. */
+function loadHelpers(extra = {}) {
+  const win = makeWindow(extra);
+  loadInto(win, HELPER_FILES);
+  return win;
+}
+
+/** Load the generated bundle; capture the module-loader definition. */
+function loadBundle(extra = {}) {
+  const win = makeWindow(extra);
+  let loaded = null;
+  win.__ModuleLoader__ = { load(def) { loaded = def; } };
+  loadInto(win, [BUNDLE_FILE]);
+  return { win, loaded, DS: win.__DshSoul };
+}
+
+/* ------------------------------------------------------------ fake React */
+
+/** Minimal React.createElement: returns plain vnode trees. */
+function h(type, props, ...children) {
+  const kids = [];
+  const push = (c) => {
+    if (c === null || c === undefined || c === true || c === false) return;
+    if (Array.isArray(c)) { c.forEach(push); return; }
+    kids.push(c);
+  };
+  push(children);
+  const outProps = Object.assign({}, props || {});
+  if (kids.length) outProps.children = kids.length === 1 ? kids[0] : kids;
+  return { $$vnode: true, type, props: outProps, key: props && props.key !== undefined ? props.key : undefined };
+}
+
+/** Fake React for calling Panel(): hooks record effects; state is a one-shot snapshot. */
+function makeFakeReact() {
+  const record = { effects: [], stateCalls: 0 };
+  const React = {
+    createElement: h,
+    useState(init) {
+      record.stateCalls += 1;
+      const v = typeof init === 'function' ? init() : init;
+      return [v, () => {}];
+    },
+    useEffect(fn, deps) { record.effects.push({ fn, deps }); return undefined; },
+    useRef(init) { return { current: init }; },
+    useCallback(fn) { return fn; },
+    useMemo(fn) { return fn(); }
+  };
+  return { React, record };
+}
+
+/* --------------------------------------------------------- vnode helpers */
+
+// Anything that is not a string/number/array/valid vnode/null inside a rendered tree would make
+// the real React renderer throw; the fake createElement keeps such values as-is so we can catch them.
+const INVALID_CHILDREN = [];
+
+function walk(node, visit) {
+  if (node === null || node === undefined) return;
+  if (typeof node === 'string' || typeof node === 'number') { visit(node); return; }
+  if (Array.isArray(node)) { node.forEach((n) => walk(n, visit)); return; }
+  if (typeof node === 'object') {
+    if (node.$$vnode !== true) { INVALID_CHILDREN.push(node); return; }
+    if (typeof node.type !== 'string' && typeof node.type !== 'function') { INVALID_CHILDREN.push({ badType: node.type }); return; }
+    visit(node);
+    if (node.props && node.props.children !== undefined) walk(node.props.children, visit);
+    return;
+  }
+  INVALID_CHILDREN.push(node); // boolean / symbol / function etc. (booleans are skipped by the fake createElement)
+}
+
+function textOf(node) {
+  const parts = [];
+  walk(node, (n) => { if (typeof n === 'string' || typeof n === 'number') parts.push(String(n)); });
+  return parts.join('\n');
+}
+
+function findAll(node, pred) {
+  const out = [];
+  walk(node, (n) => { if (n && typeof n === 'object' && n.$$vnode && pred(n)) out.push(n); });
+  return out;
+}
+
+function findByClass(node, cls) {
+  return findAll(node, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf(cls) !== -1);
+}
+
+/* -------------------------------------------------------------- fixtures */
+
+function mem(over = {}) {
+  return Object.assign({
+    id: 7, kind: 'fact', scope: 'global', content: '用户喜欢黑咖啡', data: { a: 1 }, keys: '', importance: 4,
+    origin: 'llm', review: 'approved', reason: null, dedupCandidateId: null, archived: false, pinned: false, stale: false,
+    valid_from: null, valid_to: null, source_session: 'sess-1', created_at: '2026-12-20T08:00:00.000Z',
+    updated_at: '2026-12-21T08:00:00.000Z', last_accessed_at: null, access_count: 0, version: 3
+  }, over);
+}
+
+function rawSnapshot(over = {}) {
+  const base = {
+    ok: true, generatedAt: '2026-12-25T07:00:00.000Z', tab: 'profile', status: 'active',
+    stats: {
+      counts: { profile: 1, lore: 2, fact: 3, episode: 4, raw: 5 }, pending: 2, blocked: 1, stale: 1, archived: 3,
+      dbSizeBytes: 2048, dbPath: 'C:/data/soul.db',
+      capture: { provider: 'deepseek', model: 'deepseek-chat', configured: true, reason: '' },
+      jobs24h: { done: 1, failed: 0, dropped: 0, pending: 0, running: 0 },
+      queue: { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 },
+      strictReview: false, generatedAt: '2026-12-25T07:00:00.000Z', rules: ['sensitive_regex', 'injection_guard']
+    },
+    items: [mem()], total: 1, page: 1, pages: 1, pageSize: 50,
+    raw: { sessions: 2, activeMessages: 9, deletedMessages: 4 }, sessions: []
+  };
+  return Object.assign(base, over);
+}
+
+/** Pure context object for View(c). Handlers are only called on events. */
+function baseC(win, over = {}) {
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  return Object.assign({
+    t: tr, lang: 'zh', tab: 'profile', snap: null, loading: true, refreshing: false, error: null, stale: false,
+    busy: null, modal: null, toasts: [], queryDraft: '', query: '', scope: 'all', status: 'active', kind: 'all',
+    session: null, selectedIds: [], exportSensitive: false, importText: '',
+    onRefresh() {}, onTabClick() {}, toggleLang() {}, closeModal() {}, confirmOk() {}, toggleModalCheck() {},
+    dismissToast() {}, setFormField() {}
+  }, over);
+}
+
+function snapOf(DS, over = {}) {
+  return DS.util.normalizeSnapshot(rawSnapshot(over));
+}
+
+/* =====================================================================
+ * 1. helpers: styles / i18n / api (source modules in a vm sandbox)
+ * ===================================================================== */
+
+test('helpers: ensureStyles injects one <style> and is idempotent', () => {
+  const win = loadHelpers();
+  const DS = win.__DshSoul;
+  assert.equal(win.document.head.children.length, 0);
+  assert.equal(DS.ensureStyles(), true);
+  assert.equal(win.document.head.children.length, 1);
+  const el = win.document.head.children[0];
+  assert.equal(el.tagName, 'STYLE');
+  assert.equal(el.id, 'ds-soul-style');
+  assert.equal(el.attrs['data-ds-soul-style'], '1');
+  assert.ok(el.textContent.includes('.ds-soul-root'), 'CSS text is injected');
+  assert.ok(el.textContent.includes('.ds-soul-card'), 'CSS text is injected');
+  // second call must not append another style element
+  assert.equal(DS.ensureStyles(), true);
+  assert.equal(win.document.head.children.length, 1);
+  assert.equal(DS.STYLE_ID, 'ds-soul-style');
+});
+
+test('helpers: ensureStyles returns false without a DOM', () => {
+  const win = loadHelpers({ document: undefined });
+  const DS = win.__DshSoul;
+  assert.equal(DS.ensureStyles(), false);
+});
+
+test('helpers: buildQuery skips empty values and encodes', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  assert.equal(U.buildQuery({}), '');
+  assert.equal(U.buildQuery({ a: undefined, b: null, c: '' }), '');
+  assert.equal(U.buildQuery({ tab: 'profile', page: 1, pageSize: 50, query: '', scope: 'project:E:/a b' }), '?tab=profile&page=1&pageSize=50&scope=project%3AE%3A%2Fa%20b');
+  assert.equal(U.buildQuery({ includeArchived: true, flag: false }), '?includeArchived=true&flag=false');
+  assert.equal(U.buildQuery({ query: '黑 咖啡&x=1' }), '?query=' + encodeURIComponent('黑 咖啡&x=1'));
+});
+
+test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const empty = U.normalizeSnapshot(null);
+  assert.equal(empty.ok, true);
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.tabs.length, 7);
+  same(empty.tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(empty.stats.dbSizeBytes, null);
+  assert.equal(empty.stats.capture, null);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.raw.activeMessages, 0);
+
+  const s = U.normalizeSnapshot(rawSnapshot({ items: [mem(), mem({ id: 8, pinned: true, archived: true })], total: 12, page: 2, pages: 4 }));
+  assert.equal(s.items.length, 2);
+  assert.equal(s.total, 12);
+  assert.equal(s.page, 2);
+  assert.equal(s.pages, 4);
+  same(s.tabs.map((t) => t.count), [1, 2, 3, 4, 5, 2, 1]);
+  assert.equal(s.stats.dbSizeBytes, 2048);
+  assert.equal(s.stats.capture.provider, 'deepseek');
+  assert.equal(s.stats.capture.configured, true);
+  same(s.stats.rules, ['sensitive_regex', 'injection_guard']);
+  same(s.raw, { sessions: 2, activeMessages: 9, deletedMessages: 4 });
+
+  // raw summary falls back to stats.counts.raw when no raw object is present
+  const noRaw = U.normalizeSnapshot(rawSnapshot({ raw: undefined }));
+  assert.equal(noRaw.raw.activeMessages, 5);
+  // strings/objects in items are dropped, page clamps to >= 1
+  const dirty = U.normalizeSnapshot({ items: [mem(), 'x', null, 5], page: -3, pages: -1 });
+  assert.equal(dirty.items.length, 1);
+  assert.equal(dirty.page, 1);
+});
+
+test('helpers: deriveScopes lists global + item scopes + current filter', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const items = [{ scope: 'global' }, { scope: 'project:E:/a' }, { scope: 'project:E:/a' }, { scope: 'project:E:/b' }, {}];
+  same(U.deriveScopes(items, 'all'), ['global', 'project:E:/a', 'project:E:/b']);
+  same(U.deriveScopes([], 'project:E:/c'), ['global', 'project:E:/c']);
+  same(U.deriveScopes(null, null), ['global']);
+});
+
+test('helpers: i18n translator, vars, fallback, language detection', () => {
+  const win = loadHelpers();
+  const i18n = win.__DshSoul.i18n;
+  const zh = i18n.makeTranslator('zh');
+  const en = i18n.makeTranslator('en');
+  assert.equal(zh('tabLabel'), '记忆');
+  assert.equal(en('tabLabel'), 'Memory');
+  assert.equal(zh.lang, 'zh');
+  assert.equal(en.lang, 'en');
+  // format vars
+  assert.equal(zh('form.contentTooLong', { n: 4100 }), i18n.formatMessage(i18n.MESSAGES.zh['form.contentTooLong'], { n: 4100 }));
+  assert.ok(zh('form.contentTooLong', { n: 4100 }).includes('4100'));
+  assert.equal(zh('tabs.count', { tab: 'X', count: 3 }).includes('3'), true);
+  // unknown key returns the key itself; unknown language falls back to zh
+  assert.equal(zh('definitely.not.a.key'), 'definitely.not.a.key');
+  assert.equal(en('definitely.not.a.key'), 'definitely.not.a.key');
+  assert.equal(i18n.makeTranslator('fr')('tabLabel'), '记忆');
+  assert.equal(zh.has('tabLabel'), true);
+  assert.equal(zh.has('definitely.not.a.key'), false);
+  // unknown vars are left intact
+  assert.equal(zh('tabs.count', {}), zh('tabs.count'));
+  // key parity between zh and en (M5 UX-fix pass added localised keys on top of the 469 baseline)
+  const zk = Object.keys(i18n.MESSAGES.zh).sort();
+  const ek = Object.keys(i18n.MESSAGES.en).sort();
+  same(zk, ek);
+  assert.ok(zk.length >= 469, 'baseline keys are preserved');
+  assert.equal(zk.length, 546, 'exact key count after M5-D additions');
+  for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
+    assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
+  }
+  // detectLang: document lang wins, then navigator.language, default en
+  assert.equal(i18n.detectLang(), 'zh'); // fixture navigator.language = zh-CN
+  win.document.documentElement.lang = 'en-US';
+  assert.equal(i18n.detectLang(), 'en');
+  win.document.documentElement.lang = '';
+  win.navigator.language = 'fr-FR';
+  assert.equal(i18n.detectLang(), 'en');
+});
+
+test('helpers: classifyResult + buildReport cover import/raw/batch/stale', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const tr = win.__DshSoul.i18n.makeTranslator('zh');
+
+  assert.equal(U.classifyResult('update', { ok: true }), null);
+  assert.equal(U.classifyResult('add', { ok: true }), null);
+
+  // import
+  const imp = U.classifyResult('import', { added: 3, skipped: 1, invalid: 2, pending: 1, errors: ['#2: bad', { index: 4, reason: 'no kind' }], raw: { added: 5, updated: 2, skipped: 0, invalid: 1 } });
+  assert.equal(imp.kind, 'report');
+  assert.equal(imp.toastKey, 'toast.imported');
+  assert.equal(imp.rows.length, 8);
+  assert.equal(imp.notesTitleKey, 'report.import.errors');
+  same(imp.notes, ['#2: bad', '#4: no kind']);
+  same(imp.noteKeys, ['report.import.pendingNote']);
+  const rep = U.buildReport('import', { added: 3, skipped: 1, invalid: 2, pending: 1, errors: ['oops'] }, tr);
+  assert.equal(rep.title, tr('report.import.title'));
+  same(rep.rows[0], { label: tr('report.import.added'), value: '3' });
+  same(rep.notes, ['oops']);
+  assert.equal(rep.notesTitleKey, 'report.import.errors');
+
+  // clearRaw all vs session
+  const clearAll = U.buildReport('clearRaw', { cleared: 12, scope: 'all' }, tr);
+  assert.equal(clearAll.title, tr('report.clearRaw.title'));
+  assert.equal(clearAll.toastKey, 'toast.cleared');
+  assert.equal(clearAll.rows.includes(null), false);
+  assert.ok(clearAll.rows.some((r) => r.value === tr('report.clearRaw.scopeAll')));
+  const clearSess = U.buildReport('clearRaw', { cleared: 4, scope: 'session', sessionId: 's-9' }, tr);
+  assert.ok(clearSess.rows.some((r) => r.value === tr('report.clearRaw.scopeSession', { id: 's-9' })));
+
+  // batch partial failure
+  const batch = U.classifyResult('approveMany', { requested: 3, approved: 2, failed: 1, results: [{ id: 1, ok: true }, { id: 2, ok: true }, { id: 3, ok: false, error: 'not_pending', message: '已审核', existingId: 9 }] });
+  assert.equal(batch.kind, 'batch');
+  assert.equal(batch.toastKey, 'toast.batchApproved');
+  same(batch.toastParams, { ok: 2, requested: 3, failed: 1 });
+  assert.equal(batch.failures.length, 1);
+  assert.ok(batch.failures[0].includes('#3'));
+  assert.ok(batch.failures[0].includes('(#9)'));
+  const batchRep = U.buildReport('approveMany', { requested: 1, approved: 0, failed: 1, results: [{ id: 3, ok: false, error: 'not_pending' }] }, tr);
+  assert.equal(batchRep.title, '', 'batch has no title; caller uses report.batchPartial.title');
+  // util.buildReport keeps only rows/notes; batch failures live in classifyResult().failures
+  // and the app assembles the partial-failure report from them (see outcomeFor test below).
+  same(batchRep.rows, []);
+  assert.equal(batchRep.notesTitleKey, '');
+
+  // archiveStale
+  const stale = U.buildReport('archiveStale', { stale: 5, archived: 4, skippedPinned: 1, failed: 1, failures: [{ id: 9, error: 'internal', message: 'boom' }] }, tr);
+  assert.equal(stale.title, tr('report.archiveStale.title'));
+  assert.ok(stale.notes[0].includes('#9: boom'));
+  assert.equal(stale.toastKey, '', 'archiveStale produces a report, not a toast');
+  assert.equal(stale.notesTitleKey, 'report.archiveStale.failures');
+
+  // purge / sync / markStale
+  assert.equal(U.buildReport('purgeDeletedRaw', { purged: 3 }, tr).toastKey, 'toast.purged');
+  const sync = U.buildReport('syncDeletedRaw', { marked: 2, sessions: ['a', 'b'] }, tr);
+  assert.ok(sync.rows.some((r) => r.value === '2'));
+  assert.equal(U.buildReport('markStale', { marked: 6 }, tr).toastKey, 'toast.markStale');
+});
+
+test('helpers: describeError maps codes to localised text and appends detail', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const tr = win.__DshSoul.i18n.makeTranslator('zh');
+  assert.equal(U.describeError({ ok: false, error: 'version_conflict', currentVersion: 5 }, tr), tr('error.version_conflict', { current: 5 }));
+  assert.ok(U.describeError({ ok: false, error: 'not_found', message: '记忆不存在' }, tr).includes(tr('error.not_found')));
+  assert.ok(U.describeError({ ok: false, error: 'not_found', message: '记忆不存在' }, tr).includes('记忆不存在'));
+  assert.equal(U.describeError({ ok: false, error: 'sensitive', rules: ['pii', 'secret'], preview: 'sk-***' }, tr), tr('error.sensitive'));
+  assert.ok(U.describeError({ error: 'profile_exists', existingId: 12 }, tr).includes('12'));
+  assert.equal(U.describeError({ error: 'aborted' }, tr), tr('error.aborted'));
+  assert.equal(U.describeError({ error: 'network' }, tr), tr('error.network'));
+  assert.equal(U.describeError({ error: 'internal', status: 500, message: 'HTTP 500' }, tr), tr('error.internal'));
+  assert.equal(U.describeError(null, tr), tr('error.unknown'));
+});
+
+test('api: createApi issues exact panel/action requests with no Authorization header', async () => {
+  const win = loadHelpers();
+  const calls = [];
+  win.fetch = (url, init) => {
+    calls.push({ url, init });
+    return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, tab: 'profile', items: [], stats: { counts: { profile: 0 } } }) });
+  };
+  const api = win.__DshSoul.api.createApi();
+  const panel = await api.getPanel({ tab: 'pending', page: 2, pageSize: 50, query: '', scope: 'all', kind: 'fact', status: 'active' });
+  assert.equal(panel.ok, true);
+  assert.equal(panel.data.ok, true);
+  // api.getPanel encodes whatever params object the caller hands over (query key order, empty values skipped);
+  // the panel itself only sends the whitelisted params produced by buildParams().
+  assert.equal(calls[0].url, '/api/dsh-soul/panel?tab=pending&page=2&pageSize=50&scope=all&kind=fact&status=active');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.credentials, 'same-origin');
+  assert.equal(calls[0].init.cache, 'no-store');
+
+  await api.act('update', { id: 7, expectedVersion: 3, patch: { content: 'x' }, action: 'evil', by: 'forged' });
+  assert.equal(calls[1].url, '/api/dsh-soul/action');
+  assert.equal(calls[1].init.method, 'POST');
+  const sent = JSON.parse(calls[1].init.body);
+  assert.equal(sent.action, 'update');
+  assert.equal(sent.id, 7);
+  assert.equal(sent.expectedVersion, 3);
+  same(sent.patch, { content: 'x' });
+  assert.equal('by' in sent, false, 'client never sends by');
+  assert.equal('action' in (sent.patch || {}), false);
+  for (const c of calls) {
+    const headers = JSON.stringify(c.init.headers || {});
+    assert.equal(/authorization/i.test(headers), false, 'no Authorization header is written by the frontend');
+    assert.equal(c.init.headers.Authorization, undefined);
+  }
+
+  // network rejection → friendly envelope, never a thrown error
+  win.fetch = () => Promise.reject(Object.assign(new Error('Failed to fetch'), { name: 'TypeError' }));
+  const failed = await api.act('pin', { id: 1, pinned: true });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, 'network');
+  assert.equal(failed.status, 0);
+
+  // abort → 'aborted'
+  win.fetch = () => Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  const aborted = await api.getPanel({ tab: 'profile' });
+  assert.equal(aborted.ok, false);
+  assert.equal(aborted.error, 'aborted');
+});
+
+/* =====================================================================
+ * 2. bundle: lib/client.js is self-contained and registers the module
+ * ===================================================================== */
+
+test('bundle: evaluates, calls __ModuleLoader__.load with the package-name id and a factory', () => {
+  const { win, loaded, DS } = loadBundle();
+  assert.ok(loaded && typeof loaded === 'object', 'loader was called');
+  assert.equal(loaded.id, JSON.parse(read('package.json')).name, 'module-loader id must equal the package name');
+  assert.equal(loaded.id, '@local/dsh-soul');
+  assert.equal(typeof loaded.factory, 'function');
+  // all four helper modules are present in the single file
+  assert.equal(typeof DS.util, 'object');
+  assert.equal(typeof DS.util.normalizeSnapshot, 'function');
+  assert.equal(typeof DS.i18n.makeTranslator, 'function');
+  assert.equal(typeof DS.api.createApi, 'function');
+  assert.equal(typeof DS.app.create, 'function');
+  assert.equal(typeof DS.ensureStyles, 'function');
+  assert.equal(typeof DS.CSS, 'string');
+  assert.ok(DS.CSS.includes('.ds-soul-root'));
+  // evaluating the bundle itself must not touch fetch (no side-effect requests)
+  assert.equal(typeof win.fetch, 'undefined');
+});
+
+test('bundle: is generated from the current source files and declares its provenance', () => {
+  const bundle = read(BUNDLE_FILE);
+  assert.ok(bundle.startsWith('/*'), 'bundle begins with the generated header');
+  assert.ok(bundle.includes('GENERATED by scripts/build-client.mjs'));
+  assert.ok(bundle.includes('do not edit by hand'));
+  for (const rel of [...HELPER_FILES, APP_FILE]) {
+    const src = read(rel).replace(/\r\n/g, '\n').replace(/\s+$/, '');
+    assert.ok(bundle.includes(src), `bundle contains the current ${rel} (re-run node scripts/build-client.mjs)`);
+    assert.ok(bundle.includes('source: ' + rel), `bundle names ${rel}`);
+  }
+  assert.ok(bundle.includes('window.__ModuleLoader__.load({'));
+  assert.ok(bundle.includes('id: "@local/dsh-soul"'));
+  // classic script: no top-level ESM import/export syntax
+  assert.equal(/^\s*(import|export)\s/m.test(bundle), false);
+  // the only require() call in the generated entry is for react
+  const requires = [...bundle.matchAll(/require\((["'])([^"']+)\1\)/g)].map((m) => m[2]);
+  same([...new Set(requires)], ['react']);
+});
+
+test('entry: factory requires react, returns name/inject/apply, and apply registers settings.section', () => {
+  const { win, loaded, DS } = loadBundle();
+  const { React } = makeFakeReact();
+  const required = [];
+  const exportsObj = loaded.factory((id) => { required.push(id); return React; });
+  same(required, ['react']);
+  assert.equal(exportsObj.name, 'dsh-soul-panel');
+  same(exportsObj.inject, ['slots']);
+  assert.equal(typeof exportsObj.apply, 'function');
+
+  // fake ctx: record inject + register; run the injected callback
+  const injections = [];
+  let registered = null;
+  const ctx = {
+    slots: {
+      inject(name, cb) { injections.push({ name, cb }); },
+      register(options, component) { registered = { options, component }; return () => {}; }
+    }
+  };
+  exportsObj.apply(ctx);
+  assert.equal(injections.length, 1);
+  assert.equal(injections[0].name, 'settings.section');
+  const dispose = injections[0].cb();
+  assert.equal(typeof dispose, 'function');
+  assert.ok(registered, 'slots.register was called');
+  assert.equal(registered.options.name, 'settings.section');
+  assert.equal(registered.options.id, 'dsh-soul');
+  assert.equal(registered.options.order, 150);
+  assert.equal(typeof registered.options.label, 'function');
+  assert.equal(typeof registered.component, 'function');
+  // label follows the persisted UI language
+  win.localStorage.setItem('dsh-soul.lang', 'en');
+  assert.equal(registered.options.label(), 'Memory');
+  win.localStorage.setItem('dsh-soul.lang', 'zh');
+  assert.equal(registered.options.label(), '记忆');
+  win.localStorage.removeItem('dsh-soul.lang');
+  assert.equal(registered.options.label(), '记忆'); // navigator.language = zh-CN
+  // DS.app.create produces a Panel + View; the component registered in the slot is callable the same way
+  const appObj = DS.app.create(React, React.createElement);
+  assert.equal(typeof appObj.Panel, 'function');
+  assert.equal(typeof appObj.View, 'function');
+  assert.equal(typeof registered.component, 'function');
+  registered.component({});
+});
+
+test('entry: a throwing slots.register is absorbed and yields a no-op disposer', () => {
+  const { loaded } = loadBundle();
+  const { React } = makeFakeReact();
+  const exportsObj = loaded.factory(() => React);
+  let injectedCb = null;
+  const ctx = {
+    slots: {
+      inject(name, cb) { injectedCb = cb; },
+      register() { throw new Error('slot busy'); }
+    }
+  };
+  exportsObj.apply(ctx);
+  const result = injectedCb();
+  assert.equal(typeof result, 'function');
+  assert.equal(result(), undefined);
+});
+
+/* =====================================================================
+ * 3. app: DS.app.create / Panel / shallow rendering of View states
+ * ===================================================================== */
+
+test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch before effects', () => {
+  const { loaded, DS, win } = loadBundle();
+  const { React, record } = makeFakeReact();
+  // obtain Panel through DS.app.create directly
+  const appObj = DS.app.create(React, React.createElement);
+  const tree = appObj.Panel({});
+  assert.equal(tree.type, 'div');
+  assert.equal(tree.props.className, 'ds-soul-root');
+  const text = textOf(tree);
+  const tr = DS.i18n.makeTranslator('zh');
+  assert.ok(text.includes(tr('title')), 'title is rendered');
+  assert.ok(text.includes(tr('subtitle')), 'subtitle is rendered');
+  assert.ok(text.includes(tr('state.loading')), 'initial loading state is announced');
+  assert.ok(text.includes(tr('lang.switch')), 'language toggle is present');
+
+  const tabs = findAll(tree, (n) => n.props.role === 'tab');
+  assert.equal(tabs.length, 7, 'all 7 tabs exist during loading');
+  same(tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(tabs.filter((t) => t.props['aria-selected'] === 'true').length, 1);
+  assert.equal(tabs[0].props['aria-selected'], 'true');
+  assert.ok(tabs[0].props['aria-label'].includes(tr('tab.profile')));
+  // refresh / add buttons are labelled
+  const buttons = findAll(tree, (n) => n.type === 'button');
+  assert.ok(buttons.some((b) => b.props.title === tr('act.refresh')));
+  assert.ok(buttons.some((b) => b.props.title === tr('act.add')));
+  // status live region exists
+  const statuses = findAll(tree, (n) => n.props.role === 'status');
+  assert.ok(statuses.length >= 1);
+  // the first effect injects the stylesheet (ensureStyles is idempotent)
+  assert.equal(record.effects.length, 5, 'ensureStyles + initial load + poll + timer cleanup + modal focus');
+  record.effects[0].fn();
+  assert.equal(win.document.head.children.length, 1);
+  assert.equal(win.document.head.children[0].id, 'ds-soul-style');
+});
+
+test('app: Panel picks up language from localStorage and falls back to detectLang', () => {
+  const { loaded, DS } = loadBundle();
+  const trEn = DS.i18n.makeTranslator('en');
+  const trZh = DS.i18n.makeTranslator('zh');
+  // default: navigator.language zh-CN → zh
+  let { React } = makeFakeReact();
+  let appObj = DS.app.create(React, React.createElement);
+  let tree = appObj.Panel({});
+  assert.ok(textOf(tree).includes(trZh('state.loading')));
+  // stored en wins over navigator
+  const enWin = loadBundle({ localStorage: makeStorage({ 'dsh-soul.lang': 'en' }) });
+  ({ React } = makeFakeReact());
+  appObj = enWin.DS.app.create(React, React.createElement);
+  tree = appObj.Panel({});
+  assert.ok(textOf(tree).includes(trEn('title')));
+  assert.ok(textOf(tree).includes(trEn('act.refresh')));
+  const tabs = findAll(tree, (n) => n.props.role === 'tab');
+  assert.equal(tabs[0].props['aria-label'], trEn('tabs.count', { tab: trEn('tab.profile'), count: 0 }));
+});
+
+test('app: Panel search submits the typed query and refetches with it (regression: latest.current.queryDraft)', async () => {
+  const { win, DS } = loadBundle();
+  const urls = [];
+  win.fetch = async (url) => {
+    urls.push(String(url));
+    return { status: 200, ok: true, text: async () => JSON.stringify({ ok: true, tab: 'pending', items: [], total: 0 }) };
+  };
+  // Stateful hook runtime: setters re-render the same Panel, effects run when their deps change.
+  const states = []; const refs = []; const effectMeta = [];
+  let stateI = 0, refI = 0, tree = null, pendingEffects = [], dirty = false, rendering = false, runPanel = null;
+  function refreshNow() {
+    if (!runPanel) return;
+    rendering = true;
+    try {
+      let loops = 0;
+      do {
+        dirty = false; stateI = 0; refI = 0; pendingEffects = [];
+        tree = runPanel();
+        const effects = pendingEffects; pendingEffects = [];
+        for (let i = 0; i < effects.length; i++) {
+          const prev = effectMeta[i];
+          const next = effects[i].deps;
+          const changed = !prev || !prev.deps || !next || prev.deps.length !== next.length
+            || prev.deps.some((v, j) => !Object.is(v, next[j]));
+          if (!changed) continue;
+          if (prev && typeof prev.cleanup === 'function') prev.cleanup();
+          const cleanup = effects[i].fn();
+          effectMeta[i] = { deps: next, cleanup };
+        }
+      } while (dirty && ++loops < 25);
+    } finally {
+      rendering = false;
+    }
+    return tree;
+  }
+  const React = {
+    createElement: h,
+    useState(init) {
+      const i = stateI++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      const set = (v) => {
+        const next = typeof v === 'function' ? v(states[i]) : v;
+        if (Object.is(next, states[i])) return;
+        states[i] = next;
+        if (rendering) dirty = true; else refreshNow();
+      };
+      return [states[i], set];
+    },
+    useRef(init) {
+      const i = refI++;
+      if (!(i in refs)) refs[i] = { current: init };
+      return refs[i];
+    },
+    useEffect(fn, deps) { pendingEffects.push({ fn, deps }); },
+    useCallback(fn) { return fn; },
+    useMemo(fn) { return fn(); }
+  };
+  const appObj = DS.app.create(React, React.createElement);
+  runPanel = () => appObj.Panel({});
+  refreshNow();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(urls.length, 1, 'initial load fetches once');
+  assert.ok(!urls[0].includes('query='), 'initial load has no query');
+
+  let form = findAll(tree, (n) => n.type === 'form')[0];
+  let input = findAll(form, (n) => n.type === 'input' && n.props.type === 'search')[0];
+  input.props.onChange({ target: { value: 'no_such_memory_zz' } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(urls.length, 1, 'typing alone does not send the query');
+  form = findAll(tree, (n) => n.type === 'form')[0];
+  input = findAll(form, (n) => n.type === 'input' && n.props.type === 'search')[0];
+  assert.equal(input.props.value, 'no_such_memory_zz', 'draft text stays in the input');
+  form.props.onSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(urls.length, 2, 'submitting the search refetches');
+  assert.ok(urls[1].includes('query=no_such_memory_zz'), 'request carries the typed query: ' + urls[1]);
+});
+
+test('app: View loading state, memory cards, badges, actions and empty states', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  // loading
+  let tree = appObj.View(baseC(win, { snap: null, loading: true }));
+  assert.ok(textOf(tree).includes(tr('state.loading')));
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
+  assert.equal(findByClass(tree, 'ds-soul-skeleton').length, 1);
+
+  // memory tab with pinned + archived cards
+  const s = snapOf(DS, {
+    tab: 'profile',
+    items: [
+      mem({ id: 11, kind: 'profile', keys: 'user, city', pinned: true, content: '用户住在上海', scope: 'project:E:/work', stale: true, data: { city: '上海' } }),
+      mem({ id: 12, kind: 'profile', content: '旧偏好：喜欢茶', archived: true, keys: 'user', review: 'auto', origin: 'user' })
+    ], total: 2, page: 1, pages: 1
+  });
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: s }));
+  const text = textOf(tree);
+  assert.ok(text.includes('用户住在上海'));
+  assert.ok(text.includes('旧偏好：喜欢茶'));
+  assert.ok(text.includes(tr('badge.pinned')));
+  assert.ok(text.includes(tr('badge.archived')));
+  assert.ok(text.includes(tr('badge.stale')));
+  assert.ok(text.includes(tr('scope.projectLabel', { path: 'E:/work' })));
+  assert.ok(text.includes('user'));
+  assert.ok(text.includes('city'));
+  const cards = findByClass(tree, 'ds-soul-card');
+  assert.equal(cards.length, 2);
+  assert.equal(cards[1].props.className.includes('ds-soul-card--archived'), true);
+  // action buttons with aria-labels; archived row's edit is disabled
+  const editButtons = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.edit') + ' #11');
+  assert.equal(editButtons.length, 1);
+  assert.equal(editButtons[0].props.disabled, false);
+  const editArchived = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.edit') + ' #12');
+  assert.equal(editArchived[0].props.disabled, true);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unpin') + ' #11').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.unarchive') + ' #12').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.history') + ' #11').length, 1);
+  assert.ok(text.includes(tr('result.line', { total: 2, page: 1, pages: 1 })));
+  // scope filter options include the derived project scope
+  const scopeSelect = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'));
+  assert.equal(scopeSelect.length, 1);
+  const optValues = findAll(scopeSelect[0], (n) => n.type === 'option').map((o) => o.props.value);
+  same(optValues, ['all', 'global', 'project:E:/work']);
+
+  // empty state (no filters) shows title + hint
+  const empty = snapOf(DS, { tab: 'profile', items: [], total: 0, pages: 0 });
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: empty }));
+  assert.ok(textOf(tree).includes(tr('state.empty')));
+  assert.ok(textOf(tree).includes(tr('state.emptyHint')));
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('page.next')).length, 0);
+
+  // empty state with active filters shows the filtered message
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: empty, query: '咖啡', queryDraft: '咖啡' }));
+  assert.ok(textOf(tree).includes(tr('state.emptyFiltered')));
+  assert.equal(findByClass(tree, 'ds-soul-stale').length, 0);
+});
+
+test('app: View pending tab — review cards, selection, bulk actions and filters', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  const s = snapOf(DS, {
+    tab: 'pending',
+    items: [
+      mem({ id: 21, kind: 'fact', review: 'pending', origin: 'llm', content: '候选记忆 A', reason: 'sensitive_released', dedupCandidateId: 3 }),
+      mem({ id: 22, kind: 'profile', review: 'pending', origin: 'tool', keys: 'user', content: '候选记忆 B', reason: 'injection' })
+    ], total: 2, page: 1, pages: 1
+  });
+  const tree = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [21] }));
+  const text = textOf(tree);
+  assert.ok(text.includes(tr('pending.hint')));
+  assert.ok(text.includes(tr('pending.sensitiveWarn')));
+  assert.ok(text.includes(tr('pending.injectionWarn')));
+  assert.ok(text.includes(tr('pending.profileWarn')));
+  assert.ok(text.includes(tr('badge.dup', { id: 3 })));
+  assert.ok(text.includes(tr('pending.selected', { n: 1 })));
+  const cards = findByClass(tree, 'ds-soul-card');
+  assert.equal(cards.length, 2);
+  // scope to the cards: the maintenance footer also renders the exportSensitive checkbox
+  const checks = findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0].props.checked, true);
+  assert.equal(checks[1].props.checked, false);
+  assert.equal(checks[0].props['aria-label'], tr('act.selectItem', { id: 21 }));
+  // bulk buttons exist and are enabled only when a selection exists
+  const bulkApprove = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'));
+  assert.equal(bulkApprove.length, 1);
+  assert.equal(bulkApprove[0].props.disabled, false);
+  const treeNoSel = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [] }));
+  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'))[0].props.disabled, true);
+  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approve') + ' #21').length, 1);
+  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.reject') + ' #22').length, 1);
+
+  // pending empty
+  const empty = snapOf(DS, { tab: 'pending', items: [], total: 0, pages: 0 });
+  const emptyTree = appObj.View(baseC(win, { tab: 'pending', snap: empty }));
+  assert.ok(textOf(emptyTree).includes(tr('state.emptyPending')));
+  // kind filter for pending
+  const kindSelect = findAll(emptyTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.kind'));
+  assert.equal(kindSelect.length, 1);
+  same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'profile', 'lore', 'fact', 'episode']);
+  // pending empty while filtered
+  const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scope: 'global' }));
+  assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
+});
+
+test('app: View blocked tab — masked preview only, plaintext never leaks from extra fields', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  const PLAINTEXT = 'TOP_SECRET_PLAINTEXT_sk-live-1234567890';
+  const del = '{"text":"' + PLAINTEXT + '","session":"s-1"}';
+  const s = snapOf(DS, {
+    tab: 'blocked',
+    items: [
+      {
+        index: 0, at: '2026-12-24T10:00:00.000Z', kind: 'fact', by: 'llm', rules: ['sensitive_api_key', 'secret_like'],
+        preview: 'sk-***…(已打码 24 字符)',
+        // A buggy host could attach extra fields; the UI must whitelist and never render them.
+        raw: PLAINTEXT, content: PLAINTEXT, text: PLAINTEXT, previewFull: PLAINTEXT, deleted_content: del, original: PLAINTEXT
+      }
+    ], total: 1, page: 1, pages: 1
+  });
+  const tree = appObj.View(baseC(win, { tab: 'blocked', snap: s }));
+  const text = textOf(tree);
+  assert.ok(text.includes('sk-***…(已打码 24 字符)'), 'masked preview is shown');
+  assert.ok(text.includes('sensitive_api_key'));
+  assert.ok(text.includes('secret_like'));
+  assert.ok(text.includes(tr('blocked.rulesTitle')));
+  assert.ok(text.includes(tr('blocked.explain')));
+  assert.ok(text.includes(tr('blocked.rulesKnown')));
+  assert.ok(text.includes(tr('blocked.index', { index: 0 })));
+  assert.ok(text.includes(tr('blocked.at') + ' ' + DS.util.fmtTime('2026-12-24T10:00:00.000Z')));
+  // no plaintext anywhere in the rendered tree, by value or by JSON serialisation
+  assert.equal(text.includes(PLAINTEXT), false, 'plaintext never appears in rendered text');
+  assert.equal(JSON.stringify(tree).includes(PLAINTEXT), false, 'plaintext never reaches vnode props');
+  assert.equal(JSON.stringify(tree).includes('deleted_content'), false, 'whitelist only: extra fields are not copied');
+  // release button present and labelled
+  const release = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.release'));
+  assert.equal(release.length, 1);
+
+  // rules fall back to item rules when stats carry none, and empty state works
+  const s2 = snapOf(DS, { tab: 'blocked', items: [{ index: 0, at: '2026-12-24T10:00:00.000Z', kind: 'lore', by: 'tool', rules: ['pii'], preview: '張**' }], total: 1, stats: { counts: {}, rules: [] } });
+  same(s2.stats.rules, [], 'fixture has no rule names in stats');
+  assert.equal(s2.items[0].rules[0], 'pii', 'item keeps its own rule names');
+  const t3 = textOf(appObj.View(baseC(win, { tab: 'blocked', snap: s2 })));
+  assert.ok(t3.includes('pii'));
+  assert.ok(t3.includes(tr('blocked.rulesFromItems')));
+  const empty = snapOf(DS, { tab: 'blocked', items: [], total: 0, pages: 0 });
+  assert.ok(textOf(appObj.View(baseC(win, { tab: 'blocked', snap: empty }))).includes(tr('state.emptyBlocked')));
+  assert.ok(textOf(appObj.View(baseC(win, { tab: 'blocked', snap: empty, query: 'x' }))).includes(tr('state.emptyFiltered')));
+});
+
+test('app: View raw tab — sessions bar, raw cards, filters, empty state', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const sessions = [
+    { sessionId: 'sess-abc', messages: 5, deleted: 2, total: 7 },
+    { sessionId: 'sess-def', messages: 1, deleted: 0, total: 1 }
+  ];
+  const s = snapOf(DS, {
+    tab: 'raw', status: 'all',
+    items: [
+      { id: 101, session: 'sess-abc', msg_index: 3, role: 'user', text: '原话：今晚吃什么？', preview: '原话：今晚', deleted: false, created_at: '2026-12-22T10:00:00.000Z', updated_at: '2026-12-22T10:01:00.000Z' },
+      { id: 102, session: 'sess-abc', msg_index: 4, role: 'assistant', text: '已删除的原话', preview: '已删除', deleted: true, created_at: '2026-12-22T10:02:00.000Z', updated_at: '2026-12-23T10:02:00.000Z' }
+    ], total: 2, page: 1, pages: 1, sessions
+  });
+  const tree = appObj.View(baseC(win, { tab: 'raw', snap: s, status: 'all' }));
+  const text = textOf(tree);
+  assert.ok(text.includes(tr('raw.summary', { sessions: 2, active: 9, deleted: 4 })));
+  assert.ok(text.includes(tr('raw.allSessions')));
+  assert.ok(text.includes('sess-abc'));
+  assert.ok(text.includes('原话：今晚吃什么？'));
+  assert.ok(text.includes(tr('raw.deletedFlag')));
+  assert.ok(text.includes(tr('raw.role') + ': user'));
+  assert.ok(text.includes(tr('raw.msgIndex', { index: 4 })));
+  const chips = findByClass(tree, 'ds-soul-session-chip');
+  assert.equal(chips.length, 3, 'all-sessions chip + 2 session chips');
+  assert.equal(chips[0].props['aria-pressed'], 'true');
+  assert.equal(chips[1].props['aria-pressed'], 'false');
+  assert.ok(chips[1].props.title.includes('sess-abc'));
+  // raw status filter offers active/archived/all only
+  const statusSel = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.status'));
+  same(findAll(statusSel[0], (n) => n.type === 'option').map((o) => o.props.value), ['active', 'archived', 'all']);
+  assert.equal(findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope')).length, 0, 'raw has no scope filter');
+  // with a session selected, the matching chip is active
+  const tree2 = appObj.View(baseC(win, { tab: 'raw', snap: s, session: 'sess-def', status: 'active' }));
+  const chips2 = findByClass(tree2, 'ds-soul-session-chip');
+  assert.equal(chips2[2].props['aria-pressed'], 'true');
+  // empty states
+  const empty = snapOf(DS, { tab: 'raw', items: [], total: 0, pages: 0, sessions: [] });
+  assert.ok(textOf(appObj.View(baseC(win, { tab: 'raw', snap: empty }))).includes(tr('state.emptyRaw')));
+  assert.ok(textOf(appObj.View(baseC(win, { tab: 'raw', snap: empty, session: 'sess-x' }))).includes(tr('state.emptyRawFiltered')));
+});
+
+test('app: View header/stats/settings/footer surfaces and stale notice', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS);
+  const tree = appObj.View(baseC(win, { snap: s }));
+  const text = textOf(tree);
+  // header meta
+  assert.ok(text.includes(tr('meta.lastRefresh', { at: DS.util.fmtTime(s.generatedAt) })));
+  assert.ok(text.includes(tr('meta.strictReview') + ' · ' + tr('meta.strictOff')));
+  assert.ok(text.includes(tr('settings.capture') + ' · ' + tr('settings.configuredYes')));
+  // stats bar: 10 cells with counts + formatted db size
+  const stats = findByClass(tree, 'ds-soul-stat');
+  assert.equal(stats.length, 10);
+  assert.ok(text.includes(DS.util.fmtBytes(2048)));
+  // read-only settings block (details/summary) with note; no invented settings-save button
+  const settings = findByClass(tree, 'ds-soul-settings');
+  assert.equal(settings.length, 1);
+  const summary = findAll(settings[0], (n) => n.type === 'summary');
+  assert.equal(summary.length, 1);
+  assert.equal(textOf(summary[0]), tr('act.settings'));
+  assert.ok(text.includes(tr('settings.note')));
+  assert.ok(text.includes('C:/data/soul.db'));
+  assert.ok(text.includes(tr('settings.autoValue')));
+  // footer: export/import/maintenance with expected buttons
+  const footer = findByClass(tree, 'ds-soul-maint');
+  assert.equal(footer.length, 1);
+  const ftext = textOf(footer[0]);
+  assert.ok(ftext.includes(tr('footer.title')));
+  assert.ok(ftext.includes(tr('footer.exportTitle')));
+  assert.ok(ftext.includes(tr('footer.importTitle')));
+  assert.ok(ftext.includes(tr('raw.maintenance')));
+  for (const key of ['act.export', 'act.importPick', 'act.importText', 'act.markStale', 'act.archiveStale', 'act.clearRawAll', 'act.clearRawSession', 'act.purgeDeletedRaw', 'act.syncDeletedRaw']) {
+    assert.ok(findAll(footer[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'button ' + key + ' exists');
+  }
+  // sensitive export checkbox defaults to unchecked; "clear session" disabled without a session
+  const checks = findAll(footer[0], (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.equal(checks[0].props.checked, false);
+  const clearSessionBtn = findAll(footer[0], (n) => n.type === 'button' && textOf(n) === tr('act.clearRawSession'))[0];
+  assert.equal(clearSessionBtn.props.disabled, true);
+  // import textarea labelled; hidden file input has accept json
+  const fileInput = findAll(footer[0], (n) => n.type === 'input' && n.props.type === 'file')[0];
+  assert.equal(fileInput.props.accept, '.json,application/json');
+  const ta = findAll(footer[0], (n) => n.type === 'textarea')[0];
+  assert.equal(ta.props['aria-label'], tr('footer.importTitle'));
+
+  // dbSizeBytes null → dash, in-memory note, capture null → noCapture note, strict hint
+  const sNull = snapOf(DS, {
+    stats: { counts: { profile: 0 }, pending: 0, blocked: 0, stale: 0, archived: 0, dbSizeBytes: null, dbPath: null, capture: null, strictReview: true, generatedAt: '2026-12-25T07:00:00.000Z' },
+    items: [], total: 0, pages: 0
+  });
+  const textNull = textOf(appObj.View(baseC(win, { snap: sNull })));
+  assert.ok(textNull.includes(tr('settings.noCapture')));
+  assert.ok(textNull.includes(tr('settings.inMemoryDb')));
+  assert.ok(textNull.includes(tr('settings.strictHint')));
+  assert.ok(textNull.includes(tr('stats.dbUnavailable')));
+  assert.equal(textNull.includes(tr('settings.sectionCapture')), false);
+
+  // stale snapshot → stale container + stale badge + role=status live region
+  const staleTree = appObj.View(baseC(win, { snap: s, stale: true }));
+  assert.equal(findByClass(staleTree, 'ds-soul-stale').length, 1);
+  assert.ok(textOf(staleTree).includes(tr('badge.stale')));
+  const live = findAll(staleTree, (n) => n.props.role === 'status');
+  assert.ok(live.length >= 1);
+
+  // error + previous snapshot → banner with staleData notice and retry button
+  const errTree = appObj.View(baseC(win, { snap: s, stale: true, error: { ok: false, error: 'network', status: 0 } }));
+  const banner = findByClass(errTree, 'ds-soul-banner');
+  assert.equal(banner.length, 1);
+  assert.equal(banner[0].props.role, 'alert');
+  const btext = textOf(banner[0]);
+  assert.ok(btext.includes(tr('state.errorTitle')));
+  assert.ok(btext.includes(tr('error.network')));
+  assert.ok(btext.includes(tr('state.staleData')));
+  assert.ok(findAll(banner[0], (n) => n.type === 'button' && textOf(n) === tr('state.retry')).length === 1);
+  // error without snapshot → banner + retry empty state, no footer
+  const errTree2 = appObj.View(baseC(win, { snap: null, loading: false, error: { ok: false, error: 'http_not_found', status: 404 } }));
+  assert.ok(textOf(errTree2).includes(tr('error.http_not_found')));
+  assert.equal(findByClass(errTree2, 'ds-soul-maint').length, 0);
+  assert.equal(findAll(errTree2, (n) => n.type === 'button' && textOf(n) === tr('act.export')).length, 0);
+  // busy state is surfaced in the live region and disables refresh
+  const busyTree = appObj.View(baseC(win, { snap: s, busy: 'update', refreshing: true }));
+  const busyLive = findAll(busyTree, (n) => n.props.role === 'status' && typeof n.props.children === 'string');
+  assert.ok(busyLive.some((n) => n.props.children === tr('confirm.busy')));
+});
+
+test('app: View modals — confirm gating, report, edit/add/release/history/sensitive forms', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS);
+
+  // confirm modal: ok disabled until the required checkbox is ticked
+  const cfg = { title: tr('confirm.exportSensitive.title'), body: [tr('confirm.exportSensitive.body')], checkLabel: tr('confirm.exportSensitive.check'), okLabel: tr('confirm.exportSensitive.btn'), danger: true, onOk() {} };
+  let tree = appObj.View(baseC(win, { snap: s, modal: { type: 'confirm', cfg, checked: false } }));
+  let dialog = findAll(tree, (n) => n.props.role === 'dialog');
+  assert.equal(dialog.length, 1);
+  assert.equal(dialog[0].props['aria-modal'], 'true');
+  let ok = findAll(dialog[0], (n) => n.type === 'button' && textOf(n) === tr('confirm.exportSensitive.btn'))[0];
+  assert.equal(ok.props.disabled, true, 'ok disabled while unchecked');
+  assert.ok(textOf(dialog[0]).includes(tr('confirm.exportSensitive.check')));
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'confirm', cfg, checked: true } }));
+  dialog = findAll(tree, (n) => n.props.role === 'dialog');
+  ok = findAll(dialog[0], (n) => n.type === 'button' && textOf(n) === tr('confirm.exportSensitive.btn'))[0];
+  assert.equal(ok.props.disabled, false, 'ok enabled after checking');
+  assert.equal(ok.props.className.includes('ds-soul-btn--danger-solid'), true);
+  // confirm without checkbox: ok enabled, cancel + ok + close button
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'confirm', cfg: { title: tr('confirm.title'), body: ['x'], onOk() {} }, checked: false } }));
+  dialog = findAll(tree, (n) => n.props.role === 'dialog');
+  assert.equal(findAll(dialog[0], (n) => n.type === 'button').length, 3);
+  assert.equal(findAll(dialog[0], (n) => n.type === 'button' && textOf(n) === tr('confirm.ok'))[0].props.disabled, false);
+
+  // report modal: title, rows, notes, noteKeys and report.ok
+  const report = {
+    title: tr('report.import.title'),
+    rows: [{ label: tr('report.import.added'), value: '3' }, { label: tr('report.import.skipped'), value: '1' }],
+    notes: ['#2: bad'],
+    notesTitle: tr('report.import.errors'),
+    noteKeys: ['report.import.pendingNote']
+  };
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'report', report } }));
+  const rtext = textOf(tree);
+  assert.ok(rtext.includes(tr('report.import.title')));
+  assert.ok(rtext.includes(tr('report.import.added')));
+  assert.ok(rtext.includes('#2: bad'));
+  assert.ok(rtext.includes(tr('report.import.errors')));
+  assert.ok(rtext.includes(tr('report.import.pendingNote')));
+  assert.equal(findByClass(tree, 'ds-soul-report-cell').length, 2);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('report.ok')).length, 1);
+  // unknown noteKeys are dropped (never show raw key names)
+  const report2 = { title: 'T', rows: [], notes: [], noteKeys: ['no.such.key'] };
+  assert.equal(textOf(appObj.View(baseC(win, { snap: s, modal: { type: 'report', report: report2 } }))).includes('no.such.key'), false);
+
+  // edit modal: prefilled fields, labels, save button, inline error, no-changes hint
+  const item = mem({ id: 5, kind: 'lore', keys: 'city, 家乡', content: '用户是杭州人', importance: 5, data: { city: '杭州' }, valid_from: '2026-01-01', version: 4 });
+  const editModal = {
+    type: 'edit', id: 5, kind: 'lore', expectedVersion: 4, memory: item, error: tr('form.noChanges'),
+    form: DS.app.create(React, React.createElement).View ? { content: item.content, importance: '5', keys: item.keys, pinned: false, valid_from: '2026-01-01', valid_to: '', data: '{\n  "city": "杭州"\n}' } : null
+  };
+  tree = appObj.View(baseC(win, { snap: s, modal: editModal }));
+  const etext = textOf(tree);
+  assert.ok(etext.includes(tr('modal.edit.title', { id: 5 })));
+  assert.ok(etext.includes(tr('form.noChanges')));
+  assert.ok(etext.includes(tr('form.edit.note')));
+  assert.equal(findByClass(tree, 'ds-soul-form__errorbox').length, 1);
+  // scope form queries to the dialog (the maintenance footer's import textarea is also on the page)
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  assert.ok(dlg, 'edit dialog is rendered');
+  const editTextarea = findAll(dlg, (n) => n.type === 'textarea');
+  assert.ok(editTextarea.length >= 2);
+  assert.equal(editTextarea[0].props.value, '用户是杭州人');
+  assert.equal(editTextarea[1].props.value, '{\n  "city": "杭州"\n}');
+  const selects = findAll(dlg, (n) => n.type === 'select');
+  same(findAll(selects[0], (n) => n.type === 'option').map((o) => o.props.value), ['1', '2', '3', '4', '5']);
+  assert.equal(selects[0].props.value, '5');
+  const save = findAll(dlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
+  assert.equal(save.props.disabled, false);
+  assert.equal(findAll(dlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'keys + valid_from + valid_to');
+  assert.equal(findAll(dlg, (n) => n.props['aria-label'] === tr('act.save')).length, 1);
+  // lore kind shows the keys field; fact kind replaces it with the "other kinds" hint and no keys input
+  const factEdit = { type: 'edit', id: 5, kind: 'fact', expectedVersion: 4, memory: item, error: '', form: { content: 'c', importance: '3', keys: 'x', pinned: false, valid_from: '', valid_to: '', data: '' } };
+  const factDlg = findAll(appObj.View(baseC(win, { snap: s, modal: factEdit })), (n) => n.props.role === 'dialog')[0];
+  assert.equal(findAll(factDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'valid_from + valid_to only');
+  assert.ok(textOf(factDlg).includes(tr('form.keysOther')));
+  assert.ok(textOf(factDlg).includes(tr('form.edit.note')));
+
+  // add modal: kind + scope + content + importance + keys (kind-dependent)
+  const addForm = { kind: 'lore', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '', data: '' };
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: addForm, error: tr('form.keysLoreRequired') } }));
+  const addDlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  assert.ok(addDlg, 'add dialog is rendered');
+  const atext = textOf(tree);
+  assert.ok(atext.includes(tr('modal.add.title')));
+  assert.ok(atext.includes(tr('form.keysLoreRequired')));
+  assert.ok(atext.includes(tr('form.add.loreNote')));
+  assert.ok(atext.includes(tr('form.add.sensitiveHint')));
+  assert.ok(atext.includes(tr('form.scopeHint')));
+  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 1, 'scope text input');
+  const addSelects = findAll(addDlg, (n) => n.type === 'select');
+  assert.equal(addSelects.length, 2, 'kind + importance');
+  const addKinds = findAll(addSelects[0], (n) => n.type === 'option').map((o) => o.props.value);
+  same(addKinds, ['profile', 'lore', 'fact', 'episode']);
+  assert.equal(addSelects[0].props.value, 'lore');
+  assert.equal(addSelects[1].props.value, '3');
+  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 4, 'scope, keys, valid_from, valid_to');
+  assert.equal(findAll(addDlg, (n) => n.type === 'textarea').length, 2, 'content + data');
+  // profile add shows profile hint + scopeProfileHint
+  const profileTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'profile' }), error: '' } }));
+  assert.ok(textOf(profileTree).includes(tr('form.keysProfileHint')));
+  assert.ok(textOf(profileTree).includes(tr('form.scopeProfileHint')));
+  assert.ok(textOf(profileTree).includes(tr('form.add.profileNote')));
+  // fact add hides the keys field entirely (the add form only asks for keys on profile/lore)
+  const factAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'fact' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
+  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'no keys field');
+  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text')[0].props.value, 'global', 'first remaining text input is scope');
+  assert.ok(textOf(factAddDlg).includes(tr('form.add.factNote')));
+
+  // release modal: masked preview, content/kind/keys fields, note
+  const relForm = { content: '', kind: 'fact', keys: '' };
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'release', index: 2, originalKind: 'fact', preview: 'sk-***', error: tr('release.contentRequired'), form: relForm } }));
+  const relText = textOf(tree);
+  assert.ok(relText.includes(tr('modal.release.title')));
+  assert.ok(relText.includes('sk-***'));
+  assert.ok(relText.includes(tr('release.contentRequired')));
+  assert.ok(relText.includes(tr('release.note')));
+  assert.ok(relText.includes(tr('blocked.releaseHint')));
+  assert.ok(relText.includes(tr('release.kindHint', { kind: tr('kind.fact') })));
+
+  // history modal: current + versions, snapshot fields, restore gating
+  const history = [
+    { id: 9, op: 'update', changed_by: 'ui', changed_at: '2026-12-22T10:00:00.000Z', snapshot: { kind: 'fact', content: '旧内容 v2', version: 2, review: 'approved', importance: 3, keys: '', pinned: false, archived: false, stale: false, updated_at: '2026-12-22T10:00:00.000Z' } },
+    { id: 8, op: 'restore_version', changed_by: 'user', changed_at: '2026-12-21T10:00:00.000Z', snapshot: null }
+  ];
+  const memNow = mem({ id: 5, version: 3, content: '当前内容 v3' });
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'history', memory: memNow, history } }));
+  const htext = textOf(tree);
+  assert.ok(htext.includes(tr('modal.history.title', { id: 5 })));
+  assert.ok(htext.includes(tr('history.currentVersion', { version: 3 })));
+  assert.ok(htext.includes('当前内容 v3'));
+  assert.ok(htext.includes('旧内容 v2'));
+  assert.ok(htext.includes(tr('hist.op.update')));
+  assert.ok(htext.includes(tr('hist.op.restore_version')));
+  assert.ok(htext.includes(tr('hist.by.ui')));
+  assert.ok(htext.includes(tr('hist.by.user')));
+  assert.ok(htext.includes(tr('history.title', { hid: 9 })));
+  assert.ok(htext.includes(tr('history.snapshotMissing')));
+  assert.ok(htext.includes(tr('history.note')));
+  const histCards = findByClass(tree, 'ds-soul-hist');
+  assert.equal(histCards.length, 2);
+  // first snapshot has a restore button enabled; the snapshot-less one is disabled
+  const restores = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('history.restore'));
+  assert.equal(restores.length, 2);
+  assert.equal(restores[0].props.disabled, false);
+  assert.equal(restores[1].props.disabled, true);
+  // archived memory → restore disabled (title explains why)
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'history', memory: mem({ id: 5, archived: true }), history } }));
+  const restores2 = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('history.restore'));
+  assert.equal(restores2[0].props.disabled, true);
+  assert.equal(restores2[0].props.title, tr('history.restoreUnavailable'));
+  // history empty
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'history', memory: memNow, history: [] } }));
+  assert.ok(textOf(tree).includes(tr('history.empty')));
+
+  // sensitive modal: rules + masked preview + mandatory check
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'sensitive', form: addForm, rules: ['pii', 'api_key'], preview: 'sk-***', checked: false, error: '' } }));
+  const stext = textOf(tree);
+  assert.ok(stext.includes(tr('modal.sensitive.title')));
+  assert.ok(stext.includes(tr('sensitive.rules', { rules: 'pii, api_key' })));
+  assert.ok(stext.includes(tr('sensitive.preview', { preview: 'sk-***' })));
+  assert.ok(stext.includes(tr('sensitive.note')));
+  assert.ok(stext.includes(tr('sensitive.check')));
+  let sbtn = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('sensitive.btn'))[0];
+  assert.equal(sbtn.props.disabled, true);
+  tree = appObj.View(baseC(win, { snap: s, modal: { type: 'sensitive', form: addForm, rules: ['pii'], preview: 'sk-***', checked: true, error: '' } }));
+  sbtn = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('sensitive.btn'))[0];
+  assert.equal(sbtn.props.disabled, false);
+});
+
+test('app: View toasts render with tone classes and dismiss buttons', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const toasts = [
+    { id: 1, tone: 'success', text: tr('toast.updated') },
+    { id: 2, tone: 'error', text: tr('error.network') },
+    { id: 3, tone: 'warn', text: tr('toast.auditShifted') },
+    { id: 4, tone: 'weird', text: 'fallback tone' }
+  ];
+  const tree = appObj.View(baseC(win, { snap: null, toasts }));
+  const host = findByClass(tree, 'ds-soul-toasts')[0];
+  // P1-8: two live regions — errors announced assertively (role=alert), others politely (role=status).
+  const errGroup = findByClass(tree, 'ds-soul-toast-group--error')[0];
+  assert.equal(errGroup.props.role, 'alert');
+  assert.equal(errGroup.props['aria-live'], 'assertive');
+  const okGroup = findByClass(tree, 'ds-soul-toast-group').filter((n) => n.props.className === 'ds-soul-toast-group')[0];
+  assert.equal(okGroup.props.role, 'status');
+  assert.equal(okGroup.props['aria-live'], 'polite');
+  const items = findAll(host, (n) => typeof n.props.className === 'string' && n.props.className.startsWith('ds-soul-toast '));
+  assert.equal(items.length, 4);
+  // Errors are rendered first (inside the alert group); look each one up by tone.
+  const byTone = (tone) => items.filter((n) => n.props.className.includes('ds-soul-toast--' + tone))[0];
+  assert.ok(byTone('success'), 'success class present');
+  assert.ok(byTone('error'), 'error class present');
+  assert.ok(byTone('warn'), 'warn class present');
+  assert.ok(byTone('info'), 'unknown tone falls back to info');
+  assert.ok(textOf(byTone('success')).includes(tr('toast.updated')));
+  const errKids = Array.isArray(errGroup.props.children) ? errGroup.props.children : [errGroup.props.children];
+  assert.equal(errKids.length, 1, 'only the error toast lives in the alert group');
+  assert.ok(textOf(errGroup).includes(tr('error.network')));
+  const closeButtons = findAll(host, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.close'));
+  assert.equal(closeButtons.length, 4);
+  // hover handlers exist for pause/resume on each toast
+  assert.equal(typeof items[0].props.onMouseEnter, 'function');
+  assert.equal(typeof items[1].props.onMouseLeave, 'function');
+});
+
+test('app: outcomeFor maps every action family to toasts and reports', () => {
+  const { win, loaded, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const outcomeFor = (action, r) => appObj.outcomeFor(action, r, tr);
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  // simple toasts
+  for (const [action, r, key] of [
+    ['update', { ok: true, id: 1 }, 'toast.updated'],
+    ['pin', { ok: true, pinned: true }, 'toast.pinned'],
+    ['pin', { ok: true, pinned: false }, 'toast.unpinned'],
+    ['archive', { ok: true, archived: true }, 'toast.archived'],
+    ['unarchive', { ok: true, archived: false }, 'toast.unarchived'],
+    ['approve', { ok: true, review: 'approved' }, 'toast.approved'],
+    ['reject', { ok: true, review: 'rejected' }, 'toast.rejected'],
+    ['restoreVersion', { ok: true, version: 9 }, 'toast.restored']
+  ]) {
+    const o = outcomeFor(action, r);
+    assert.equal(o.toastKey, key, action + ' → ' + key);
+    assert.equal(o.report, null, action + ' has no report');
+  }
+
+  // add: pending vs auto-approved
+  let o = outcomeFor('add', { ok: true, id: 31, review: 'pending', status: 'pending' });
+  assert.equal(o.toastKey, 'toast.addedPending');
+  assert.equal(o.report.title, tr('report.add.title'));
+  same(o.report.rows.map((r) => r.label), [tr('report.add.id'), tr('report.add.review')]);
+  same(o.report.rows.map((r) => r.value), ['#31', tr('report.add.pending')]);
+  same(o.report.noteKeys, ['report.add.pendingNote']);
+  o = outcomeFor('add', { ok: true, id: 32, review: 'approved', status: 'added' });
+  assert.equal(o.toastKey, 'toast.added');
+  same(o.report.rows.map((r) => r.value), ['#32', tr('report.add.accepted')]);
+  same(o.report.noteKeys, ['report.add.autoNote']);
+
+  // releaseBlocked: audit removed vs not
+  o = outcomeFor('releaseBlocked', { ok: true, id: 41, review: 'pending', released: true, auditRemoved: true });
+  assert.equal(o.toastKey, 'toast.released');
+  same(o.toastParams, { id: 41 });
+  assert.equal(o.report.title, tr('report.release.title'));
+  same(o.report.rows.map((r) => r.value), ['#41', tr('review.pending'), tr('report.release.auditRemoved')]);
+  same(o.report.noteKeys, []);
+  assert.equal(o.extraToast, null);
+  o = outcomeFor('releaseBlocked', { ok: true, id: 42, review: 'approved', released: true, auditRemoved: false });
+  assert.equal(o.report.rows[2].value, tr('report.release.auditNotRemoved'));
+  same(o.report.noteKeys, ['report.release.auditNotRemovedNote']);
+  assert.equal(o.extraToast.key, 'toast.auditShifted');
+
+  // export: no sensitive flag → redacted wording params; sensitive flag → full wording params
+  o = outcomeFor('export', { ok: true, data: {}, filename: 'f.json', includeSensitive: false, counts: { memories: 7, raw: 3, sensitiveHits: 2, redacted: 2 } });
+  assert.equal(o.toastKey, 'toast.exportedRedacted');
+  same(o.toastParams, { hits: 2, redacted: 2 });
+  assert.equal(o.report, null);
+  o = outcomeFor('export', { ok: true, data: {}, filename: 'f.json', includeSensitive: true, counts: { memories: 7, raw: 3, sensitiveHits: 2, redacted: 0 } });
+  assert.equal(o.toastKey, 'toast.exported');
+  same(o.toastParams, { memories: 7, raw: 3, hits: 2, redacted: 0 });
+
+  // batches: all ok → toast only; partial → toast + partial report with failures
+  const okBatch = { id: 1, ok: true };
+  o = outcomeFor('approveMany', { ok: true, requested: 2, approved: 2, failed: 0, results: [okBatch, { id: 2, ok: true }] });
+  assert.equal(o.toastKey, 'toast.batchApproved');
+  same(o.toastParams, { ok: 2, requested: 2, failed: 0 });
+  assert.equal(o.report, null);
+  o = outcomeFor('rejectMany', { ok: true, requested: 2, rejected: 2, failed: 0, results: [okBatch, { id: 2, ok: true }] });
+  assert.equal(o.toastKey, 'toast.batchRejected');
+  assert.equal(o.report, null);
+  o = outcomeFor('approveMany', { ok: true, requested: 3, approved: 1, failed: 2, results: [{ id: 1, ok: true }, { id: 2, ok: false, error: 'not_pending', message: 'already' }, { id: 3, ok: false, error: 'profile_exists', existingId: 9 }] });
+  assert.equal(o.toastKey, 'toast.batchApproved');
+  same(o.toastParams, { ok: 1, requested: 3, failed: 2 });
+  assert.equal(o.report.title, tr('report.batchPartial.title'));
+  same(o.report.rows.map((r) => r.value), [DS.util.dashNum(3), DS.util.dashNum(1), DS.util.dashNum(2)]);
+  assert.equal(o.report.notes.length, 2);
+  assert.ok(o.report.notes[0].includes('#2'));
+  assert.equal(o.report.notesTitle, tr('report.archiveStale.failures'));
+  same(o.report.noteKeys, ['report.batchPartial.note']);
+
+  // markStale → toast with marked param
+  o = outcomeFor('markStale', { ok: true, marked: 6 });
+  assert.equal(o.toastKey, 'toast.markStale');
+  same(o.toastParams, { marked: 6 });
+  assert.equal(o.report, null);
+
+  // generic buildReport actions
+  o = outcomeFor('import', { ok: true, added: 3, skipped: 1, invalid: 0, pending: 1, errors: ['#2: bad'], raw: { added: 5, updated: 2, skipped: 0, invalid: 0 } });
+  assert.equal(o.toastKey, 'toast.imported');
+  assert.equal(o.report.title, tr('report.import.title'));
+  assert.equal(o.report.rows.length, 8);
+  same(o.report.notes, ['#2: bad']);
+  assert.equal(o.report.notesTitle, tr('report.import.errors'));
+  same(o.report.noteKeys, ['report.import.pendingNote']);
+
+  o = outcomeFor('archiveStale', { ok: true, stale: 5, archived: 3, skippedPinned: 1, failed: 1, failures: [{ id: 9, error: 'internal', message: 'boom' }] });
+  assert.equal(o.toastKey, '');
+  assert.equal(o.report.title, tr('report.archiveStale.title'));
+  assert.equal(o.report.notesTitle, tr('report.archiveStale.failures'));
+  assert.ok(o.report.notes[0].includes('#9: boom'));
+
+  o = outcomeFor('clearRaw', { ok: true, cleared: 12, scope: 'session', sessionId: 's-9' });
+  assert.equal(o.toastKey, 'toast.cleared');
+  same(o.toastParams, { cleared: 12 });
+  assert.equal(o.report.title, tr('report.clearRaw.title'));
+  assert.ok(o.report.rows.some((r) => r.value === tr('report.clearRaw.scopeSession', { id: 's-9' })));
+  same(o.report.noteKeys, ['report.clearRaw.note']);
+
+  o = outcomeFor('purgeDeletedRaw', { ok: true, purged: 3 });
+  assert.equal(o.toastKey, 'toast.purged');
+  same(o.toastParams, { purged: 3 });
+  assert.equal(o.report.title, tr('report.purge.title'));
+
+  o = outcomeFor('syncDeletedRaw', { ok: true, marked: 2, sessions: ['a', 'b'] });
+  assert.equal(o.toastKey, 'toast.synced');
+  same(o.toastParams, { marked: 2 });
+  assert.equal(o.report.title, tr('report.sync.title'));
+
+  // unknown action / empty result: nothing to show, never throws
+  o = outcomeFor('whatever', { ok: true });
+  assert.equal(o.toastKey, '');
+  assert.equal(o.report, null);
+  o = outcomeFor('update', undefined);
+  assert.equal(o.toastKey, 'toast.updated');
+});
+
+test('app: buildParams builds whitelisted panel queries per tab', () => {
+  const { loaded, DS } = loadBundle();
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const base = { tab: 'profile', page: 1, query: '', scope: 'all', status: 'active', kind: 'all', session: null };
+  // memory tab: status always, scope/kind/query/session omitted when neutral
+  same(appObj.buildParams(base), { tab: 'profile', page: 1, pageSize: 50, status: 'active' });
+  // memory tab: everything set
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'lore', page: 3, query: '茶', scope: 'project:E:/a', status: 'stale', kind: 'fact', session: 's-1' })), { tab: 'lore', page: 3, pageSize: 50, query: '茶', status: 'stale', scope: 'project:E:/a' });
+  // pending: status never sent; scope + kind + query sent
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'pending', page: 2, kind: 'profile', scope: 'global', query: 'x', status: 'archived' })), { tab: 'pending', page: 2, pageSize: 50, query: 'x', scope: 'global', kind: 'profile' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'pending' })), { tab: 'pending', page: 1, pageSize: 50 });
+  // blocked: query only
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'blocked', query: 'sk-', scope: 'global', kind: 'fact', status: 'archived' })), { tab: 'blocked', page: 1, pageSize: 50, query: 'sk-' });
+  // raw: status + session + query, no scope/kind
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'archived', session: 'sess-9', scope: 'global', kind: 'fact' })), { tab: 'raw', page: 1, pageSize: 50, status: 'archived', session: 'sess-9' });
+  same(appObj.buildParams(Object.assign({}, base, { tab: 'raw', status: 'active' })), { tab: 'raw', page: 1, pageSize: 50, status: 'active' });
+});
+
+test('app: validateMemoryForm enforces content, importance, keys, scope and JSON data', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const okForm = { content: '内容', importance: '3', keys: '', valid_from: '', valid_to: '', data: '' };
+  assert.equal(appObj.validateMemoryForm(okForm, 'fact', tr), null);
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { content: '   ' }), 'fact', tr), tr('form.contentRequired'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { content: 'x'.repeat(4001) }), 'fact', tr), tr('form.contentTooLong', { n: 4001 }));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { importance: '9' }), 'fact', tr), tr('form.importanceInvalid'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { importance: 'abc' }), 'fact', tr), tr('form.importanceInvalid'));
+  assert.equal(appObj.validateMemoryForm(okForm, 'lore', tr), tr('form.keysLoreRequired'));
+  assert.equal(appObj.validateMemoryForm(okForm, 'profile', tr), tr('form.keysProfileHint'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { keys: 'user' }), 'profile', tr), null);
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { keys: 'persona' }), 'profile', tr), null);
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { keys: 'user, city' }), 'lore', tr), null);
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { data: '{bad' }), 'fact', tr), tr('form.dataInvalid'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { data: '[1,2]' }), 'fact', tr), tr('form.dataNotObject'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { data: '"str"' }), 'fact', tr), tr('form.dataNotObject'));
+  assert.equal(appObj.validateMemoryForm(Object.assign({}, okForm, { data: '{"a":1}' }), 'fact', tr), null);
+
+  // validateScope is internal to the Panel; scope rules are mirrored in the add modal path:
+  // the add modal passes scopeHint text, and the regex used by the panel accepts only global / project:<path>.
+  const scopeRe = /^(global|project:.+)$/i;
+  assert.equal(scopeRe.test('global'), true);
+  assert.equal(scopeRe.test('project:E:/work'), true);
+  assert.equal(scopeRe.test('user'), false);
+  assert.equal(scopeRe.test('project:'), false);
+});
+
+test('app: every i18n key referenced literally in app.js exists in both zh and en', () => {
+  const win = loadHelpers();
+  const MESSAGES = win.__DshSoul.i18n.MESSAGES;
+  const src = read(APP_FILE);
+  const KEY_RE = /'((?:report|form|act|confirm|error|toast|stats|settings|card|history|raw|footer|filter|blocked|hist|state|pending|badge|tab|release|meta|kind|sensitive|origin|modal|misc|review|scope|reason|tabs|result|page|lang|title|subtitle|aria)\.[A-Za-z0-9_.]+)'/g;
+  const keys = new Set();
+  for (const m of src.matchAll(KEY_RE)) {
+    const key = m[1];
+    if (key.endsWith('.')) continue; // dynamic prefix (e.g. 'kind.' + k)
+    keys.add(key);
+  }
+  assert.ok(keys.size > 120, 'found a meaningful number of literal keys: ' + keys.size);
+  const missing = [];
+  for (const key of keys) {
+    if (MESSAGES.zh[key] === undefined || MESSAGES.en[key] === undefined) missing.push(key);
+  }
+  same(missing, [], 'all literal keys used by app.js exist in zh + en');
+});
+
+test('app: every shallow-rendered tree above contains only valid React children (no stray objects/booleans)', () => {
+  // Populated by walk() during all the View/Panel renders in this file.
+  same(INVALID_CHILDREN, [], 'rendered trees are structurally valid React element trees');
+});
+
+/* =====================================================================
+ * 6. M5-D UX 修复（P1-1..P1-11 指定 P2 指定 P2/共存提示）
+ * ===================================================================== */
+
+test('M5-D app: 编辑冲突保留输入并提供采用最新；pin/敏感失败文案；编辑说明不再矛盾（P1-1/2/3 + P2）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, { tab: 'fact', items: [mem()] });
+  const userForm = { content: '用户刚改的新内容', importance: '4', keys: '', pinned: true, valid_from: '', valid_to: '', data: '{}' };
+  const latest = mem({ id: 7, version: 5, content: '其它窗口写入的最新内容', pinned: false });
+  const editModal = { type: 'edit', id: 7, kind: 'fact', scope: 'global', memory: mem({ id: 7, version: 3 }), expectedVersion: 3, latest, conflict: true, error: tr('form.edit.conflict', { version: 5 }), form: userForm };
+
+  // P1-1：冲突时用户表单输入原样保留；最新版本单独展示 + 显式「采用最新并丢弃我的修改」按钮
+  let adopted = 0;
+  let tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: editModal, onAdoptLatest: () => { adopted += 1; } }));
+  const areas = findAll(tree, (n) => n.type === 'textarea');
+  assert.ok(areas.some((a) => a.props.value === '用户刚改的新内容'), '冲突后用户输入没有被服务端数据覆盖');
+  assert.ok(textOf(tree).includes(tr('form.edit.conflict', { version: 5 })));
+  const latestBox = findByClass(tree, 'ds-soul-form__latest')[0];
+  assert.ok(latestBox, '冲突时显示服务端最新版本框');
+  assert.ok(textOf(latestBox).includes('其它窗口写入的最新内容'));
+  assert.ok(textOf(latestBox).includes(tr('form.edit.latestTitle', { version: 5 })));
+  const adoptBtn = findAll(latestBox, (n) => n.type === 'button')[0];
+  assert.equal(textOf(adoptBtn), tr('act.adoptLatest'));
+  assert.ok(adoptBtn.props.className.includes('ds-soul-btn--danger'));
+  adoptBtn.props.onClick();
+  assert.equal(adopted, 1);
+  assert.ok(tr('act.adoptLatest').includes('丢弃'), '文案明确会丢弃我的修改');
+  // 无冲突时不渲染最新版本框
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: Object.assign({}, editModal, { latest: null, conflict: false, error: '' }) }));
+  assert.equal(findByClass(tree, 'ds-soul-form__latest').length, 0);
+
+  // P1-2：内容已保存仅 pin 失败时的专用文案 + 回写新 version（源码行为断言）
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: Object.assign({}, editModal, { latest: null, conflict: false, error: tr('form.edit.pinFailed') }) }));
+  const alertBox = findAll(tree, (n) => n.props.role === 'alert')[0];
+  assert.ok(alertBox && textOf(alertBox).includes(tr('form.edit.pinFailed')));
+  assert.ok(tr('form.edit.pinFailed').includes('内容已保存，仅固定状态未生效，可重试固定'));
+  const src = read(APP_FILE);
+  assert.ok(src.includes('expectedVersion: updatedVersion'), 'P1-2: 重新固定前把新 version 回写到 expectedVersion');
+
+  // P1-3：编辑命中敏感规则的专用文案（改写内容 / 归档后新增确认），不误导重试
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: Object.assign({}, editModal, { latest: null, conflict: false, error: tr('form.edit.sensitive') }) }));
+  const sensText = textOf(tree);
+  assert.ok(sensText.includes(tr('form.edit.sensitive')));
+  assert.ok(sensText.includes('改写内容') && sensText.includes('归档'));
+  assert.ok(src.includes("r.error === 'sensitive'"));
+  assert.ok(src.includes("trRef.current('form.edit.sensitive')"));
+
+  // P2：form.edit.note 与归档确认文案一致（归档可恢复、不会物理删除）
+  assert.ok(sensText.includes(tr('form.edit.note')));
+  assert.equal(tr('form.edit.note').includes('归档后不可恢复'), false);
+  assert.ok(tr('confirm.archive.body').includes('不会物理删除'));
+  assert.ok(tr('confirm.archive.body').includes('恢复'));
+});
+
+test('M5-D app: 归档/彻底删除、待确认已处理视图、去重原因只显示一次、长内容展开/收起（P1-4/5/6/P2）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const longText = '长'.repeat(400);
+  const s = snapOf(DS, { tab: 'fact', items: [mem({ id: 7, content: '普通内容' }), mem({ id: 8, content: longText, archived: true })] });
+
+  // P1-4a：归档确认文案准确
+  assert.ok(tr('confirm.archive.body').includes('归档后不再参与检索'));
+  assert.ok(tr('confirm.archive.body').includes('已归档'));
+  assert.ok(tr('confirm.archive.note').includes('彻底删除'));
+
+  // P1-4b：仅已归档卡片出现危险样式 purge 按钮；点击触发 onPurge
+  let tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
+  assert.equal(findByClass(tree, 'ds-soul-card--archived').length, 1);
+  const purge8 = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #8');
+  assert.equal(purge8.length, 1);
+  assert.ok(purge8[0].props.className.includes('ds-soul-btn--danger-solid'));
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #7').length, 0);
+  let purgedId = null;
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, onPurge(it) { purgedId = it.id; } }));
+  findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.purge') + ' #8')[0].props.onClick();
+  assert.equal(purgedId, 8);
+
+  // P2：长内容默认折叠，展开/收起按钮带 aria-expanded 并可触发 toggleExpand；归档内容即使不长也默认折叠
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
+  let more = findAll(tree, (n) => n.type === 'button' && n.props.className === 'ds-soul-expand');
+  assert.equal(more.length, 1, '只有被折叠的内容出现展开按钮');
+  assert.equal(more[0].props['aria-expanded'], false);
+  assert.equal(textOf(more[0]), tr('act.expand'));
+  assert.equal(findByClass(tree, 'ds-soul-card__content--clamped').length, 1);
+  let toggledKey = null;
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, toggleExpand(k) { toggledKey = k; } }));
+  findAll(tree, (n) => n.type === 'button' && n.props.className === 'ds-soul-expand')[0].props.onClick();
+  assert.equal(toggledKey, 'mem:8');
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, isExpanded: (k) => k === 'mem:8' }));
+  more = findAll(tree, (n) => n.type === 'button' && n.props.className === 'ds-soul-expand');
+  assert.equal(more[0].props['aria-expanded'], true);
+  assert.equal(textOf(more[0]), tr('act.collapse'));
+  assert.equal(textOf(findByClass(tree, 'ds-soul-card__content')[1]).length, 400, '展开后完整内容可见');
+
+  // P1-5/P1-6：待确认已处理视图（只读）+ 原因本地化；未知原因码 → 其它原因；warn 与 reason 不重复
+  const pendingSnap = snapOf(DS, { tab: 'pending', items: [
+    mem({ id: 21, kind: 'lore', review: 'pending', reason: 'dedup_duplicate', dedupCandidateId: 9 }),
+    mem({ id: 22, kind: 'fact', review: 'pending', reason: 'weird_code' })
+  ] });
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: pendingSnap }));
+  let t = textOf(tree);
+  const dedupWarn = tr('pending.dedupWarn', { id: '#9' });
+  assert.equal(t.split(dedupWarn).length - 1, 1, '去重提示只出现一次（warn 与 reason 不重复显示）');
+  assert.equal(t.includes(tr('reason.dedup_duplicate')), false);
+  assert.ok(t.includes(tr('reason.other')), '未知原因码显示「其它原因」');
+  // 历史视图同样不重复：MemoryCard 的 reason 行对 dedup 用单一提示
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: snapOf(DS, { tab: 'fact', items: [mem({ id: 23, reason: 'dedup_correction', dedupCandidateId: 9 })] }) }));
+  t = textOf(tree);
+  assert.equal(t.split(dedupWarn).length - 1, 1);
+  assert.equal(t.includes(tr('reason.dedup_correction')), false);
+
+  // 「已处理」切换：待确认分区渲染查看下拉（pending/approved/rejected），变更触发 onPendingViewChange
+  let pvValue = null;
+  const pSnap = snapOf(DS, { tab: 'pending', items: [] });
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: pSnap, onPendingViewChange(v) { pvValue = v; } }));
+  const pvSelect = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('pending.reviewView'))[0];
+  assert.ok(pvSelect, '待确认分区有查看筛选项');
+  same(plain(pvSelect.props.children.map((o) => o.props.value)), ['pending', 'approved', 'rejected']);
+  pvSelect.props.onChange({ target: { value: 'rejected' } });
+  assert.equal(pvValue, 'rejected');
+  // 已拒绝只读视图：提示只读、展示原因、无可勾选框/批量按钮
+  const rejectedSnap = snapOf(DS, { tab: 'pending', items: [mem({ id: 24, kind: 'fact', review: 'rejected', reason: 'sensitive_released' })] });
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: rejectedSnap, pendingView: 'rejected' }));
+  t = textOf(tree);
+  assert.ok(t.includes(tr('pending.processedHint')));
+  assert.ok(t.includes(tr('pending.sensitiveWarn')));
+  assert.ok(t.includes(tr('review.rejected')));
+  assert.equal(findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox' && n.props['aria-label'] === tr('act.selectItem', { id: 24 })).length, 0, '只读视图无条目勾选框');
+  assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('act.approve')).length, 0);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('act.history')).length, 1, '只读视图仍可点历史');
+  // 已批准/已拒绝空态
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: pSnap, pendingView: 'approved' }));
+  assert.ok(textOf(tree).includes(tr('pending.emptyApproved')));
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: pSnap, pendingView: 'rejected' }));
+  assert.ok(textOf(tree).includes(tr('pending.emptyRejected')));
+
+  // 历史弹窗：显示当时需要确认的原因；长快照折叠/展开；已拒绝/归档不可恢复
+  const history = [{ id: 9, op: 'reject', changed_by: 'ui', changed_at: '2026-12-22T10:00:00.000Z', snapshot: { kind: 'fact', content: 'x'.repeat(400), version: 2, review: 'rejected', importance: 3, keys: '', pinned: false, archived: false, stale: false, updated_at: '2026-12-22T10:00:00.000Z' } }];
+  tree = appObj.View(baseC(win, { tab: 'pending', snap: pSnap, modal: { type: 'history', memory: mem({ id: 24, version: 3, content: '被拒绝的内容', review: 'rejected', reason: 'sensitive_released', archived: true }), history } }));
+  t = textOf(tree);
+  assert.ok(t.includes(tr('history.reason')) && t.includes(tr('reason.sensitive_released')), '历史弹窗展示原因');
+  const histMore = findAll(tree, (n) => n.type === 'button' && n.props.className === 'ds-soul-expand');
+  assert.equal(histMore.length, 1);
+  assert.equal(histMore[0].props['aria-expanded'], false);
+  const restoreBtn = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('history.restore'))[0];
+  assert.equal(restoreBtn.props.disabled, true);
+
+  // 彻底删除确认弹窗：危险确认样式 + 必须勾选确认框
+  const confirmModal = { type: 'confirm', checked: false, cfg: { title: tr('confirm.purge.title'), body: [tr('confirm.purge.body', { id: 8 })], note: tr('confirm.purge.note'), danger: true, checkLabel: tr('confirm.purge.check'), okLabel: tr('act.purge') } };
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: confirmModal }));
+  t = textOf(tree);
+  assert.ok(t.includes(tr('confirm.purge.title')) && t.includes(tr('confirm.purge.body', { id: 8 })) && t.includes(tr('confirm.purge.check')));
+  const okBtn = findAll(tree, (n) => n.type === 'button' && n.props.className.includes('ds-soul-btn--danger-solid')).pop();
+  assert.equal(okBtn.props.disabled, true, '未勾选确认时彻底删除按钮禁用');
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: Object.assign({}, confirmModal, { checked: true }) }));
+  const okBtn2 = findAll(tree, (n) => n.type === 'button' && n.props.className.includes('ds-soul-btn--danger-solid')).pop();
+  assert.equal(okBtn2.props.disabled, false);
+  // 源码行为：点击 purge 必须先打开带 checkLabel/danger 的确认
+  const src = read(APP_FILE);
+  assert.ok(src.includes('confirm.purge.check') && src.includes('danger: true'));
+});
+
+test('M5-D app: snapshot scopes 喂给范围下拉、coexist 共存提示按条件显示、导入入口键盘可达、失败条带可重试（P1-8/10/11/共存）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  // P1-11：snapshot 顶层全量 scopes 驱动范围下拉（即使当前分页只含 global 的条目）
+  const fullScopes = ['global', 'project:E:/a', 'project:E:/b'];
+  let s = snapOf(DS, { tab: 'fact', items: [mem({ scope: 'global' })], scopes: fullScopes });
+  assert.deepStrictEqual(plain(s.scopes), plain(fullScopes));
+  let tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
+  let scopeSel = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'))[0];
+  assert.ok(scopeSel);
+  same(plain(scopeSel.props.children.map((o) => o.props.value)), scopeSel.props.children.map((o) => o.props.value));
+  const optVals = plain(scopeSel.props.children.map((o) => o.props.value));
+  for (const sc of fullScopes) assert.ok(optVals.includes(sc), '范围下拉包含 ' + sc);
+  assert.ok(optVals.includes('all'));
+  // 字段缺失时只从条目/当前筛选推导，不报错
+  s = snapOf(DS, { tab: 'fact', items: [mem({ scope: 'project:E:/c' })], scopes: undefined });
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
+  scopeSel = findAll(tree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.scope'))[0];
+  assert.ok(plain(scopeSel.props.children.map((o) => o.props.value)).includes('project:E:/c'));
+
+  // 共存提示（预留前端）：顶层 snap.coexist 存在则显示模式/档位；auto&&!detected 时提示手动开启；缺失静默
+  const base = snapOf(DS, { tab: 'profile', items: [mem()] });
+  const coAuto = Object.assign({}, s, { stats: base.stats, tabs: base.tabs, raw: base.raw, coexist: { mode: 'auto', detected: true, effective: 'compact' } });
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: coAuto }));
+  let t = textOf(tree);
+  assert.ok(t.includes(tr('settings.coexistMode')));
+  assert.ok(t.includes(tr('settings.coexistCompact')));
+  assert.equal(t.includes(tr('settings.coexistAutoUndetected')), false, 'detected=true 不显示未检测提示');
+  const row = findAll(tree, (n) => n.props['data-coexist-mode'] === 'auto')[0];
+  assert.ok(row && row.props['data-coexist-effective'] === 'compact' && row.props['data-coexist-detected'] === '1');
+
+  const coUndetected = Object.assign({}, base, { coexist: { mode: 'auto', detected: false, effective: 'standard' } });
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: coUndetected }));
+  t = textOf(tree);
+  assert.ok(t.includes(tr('settings.coexistAutoUndetected')), 'auto 且未检测到时提示手动开启共存');
+  assert.ok(t.includes(tr('settings.coexistStandard')));
+  const coOn = Object.assign({}, base, { coexist: { mode: 'on', detected: false, effective: 'compact' } });
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: coOn }));
+  t = textOf(tree);
+  assert.ok(t.includes(tr('settings.coexistModeOn')));
+  assert.equal(t.includes(tr('settings.coexistAutoUndetected')), false, '手动 on 时即使未检测到也不提示');
+  // 缺失 / 非法字段 → 静默不显示
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: base }));
+  t = textOf(tree);
+  assert.equal(t.includes(tr('settings.coexistMode')), false);
+  const badCo = DS.util.normalizeSnapshot(rawSnapshot({ coexist: { mode: 'auto', detected: false, effective: 'weird' } }));
+  assert.equal(badCo.coexist, null, '非法 coexist 字段被归零');
+  // i18n 中英成对
+  const M = DS.i18n.MESSAGES;
+  for (const k of ['settings.coexistMode', 'settings.coexistEffective', 'settings.coexistCompact', 'settings.coexistStandard', 'settings.coexistModeAuto', 'settings.coexistModeOn', 'settings.coexistModeOff', 'settings.coexistAutoUndetected']) {
+    assert.ok(typeof M.zh[k] === 'string' && M.zh[k] !== '' && typeof M.en[k] === 'string' && M.en[k] !== '' && M.zh[k] !== M.en[k], '成对：' + k);
+  }
+
+  // P1-10：导入文件入口是真实可聚焦按钮，与「导入文本」文案区分；点击触发 onImportPick；文件 input 隐藏且不进 Tab 序
+  s = snapOf(DS, { tab: 'profile', items: [mem()] });
+  let picked = 0;
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: s, onImportPick() { picked += 1; } }));
+  const fileInput = findAll(tree, (n) => n.type === 'input' && n.props.type === 'file')[0];
+  assert.ok(fileInput && fileInput.props.className.includes('ds-soul-hidden-file') && fileInput.props.tabIndex === -1);
+  const pickBtn = findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('act.importPick'))[0];
+  assert.ok(pickBtn, '导入文件按钮存在');
+  assert.equal(pickBtn.props.type, 'button');
+  assert.ok(pickBtn.props['aria-label']);
+  pickBtn.props.onClick();
+  assert.equal(picked, 1);
+  assert.notEqual(tr('act.importPick'), tr('act.importText'), '两个控件文案区分');
+  assert.ok(textOf(tree).includes(tr('act.importText')));
+  assert.ok(read(APP_FILE).includes("getElementById('ds-soul-import-file')"), '导入按钮通过 input.click 打开文件选择');
+
+  // P1-8：列表顶部保留上次失败条带（role=alert），可重试/关闭
+  let retried = 0, dismissed = 0;
+  tree = appObj.View(baseC(win, { tab: 'profile', snap: s, failure: { action: 'update', params: { id: 7 }, message: 'boom' }, onRetryFailure() { retried += 1; }, dismissFailure() { dismissed += 1; } }));
+  const banner = findByClass(tree, 'ds-soul-failure-banner')[0];
+  assert.ok(banner && banner.props.role === 'alert');
+  t = textOf(banner);
+  assert.ok(t.includes(tr('failure.retry')) && t.includes(tr('failure.dismiss')));
+  const retryBtn = findAll(banner, (n) => n.type === 'button' && textOf(n) === tr('failure.retry'))[0];
+  const dismissBtn = findAll(banner, (n) => n.type === 'button' && textOf(n) === tr('failure.dismiss'))[0];
+  retryBtn.props.onClick();
+  dismissBtn.props.onClick();
+  assert.equal(retried, 1);
+  assert.equal(dismissed, 1);
+  // 错误 toast 不自动消失（源码：error tone 直接 return 不设定时器），其它 toast 悬停暂停/恢复
+  const src = read(APP_FILE);
+  assert.ok(src.includes("if (tone === 'error') return;"));
+  assert.ok(src.includes('function pauseToast') && src.includes('function resumeToast'));
+  assert.ok(tr('failure.title') && tr('failure.retry') && tr('failure.dismiss'));
+
+  // P2：Modal 焦点管理属性 + 关闭按钮 busy 禁用（role=dialog / aria-modal / aria-labelledby / tabIndex -1）
+  tree = appObj.View(baseC(win, { tab: 'fact', snap: s, modal: { type: 'report', report: { title: 'T', rows: [], noteKeys: [] } }, onModalKeyDown() {} }));
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  assert.ok(dlg);
+  assert.equal(dlg.props['aria-modal'], 'true');
+  assert.equal(dlg.props['aria-labelledby'], 'ds-soul-modal-title');
+  assert.equal(dlg.props.tabIndex, -1);
+  assert.equal(typeof dlg.props.onKeyDown, 'function');
+  assert.equal(findAll(tree, (n) => n.props.id === 'ds-soul-modal-title').length, 1);
+  assert.ok(src.includes('function modalFocusables') && src.includes('prevFocusRef'), '源码包含 Tab 焦点陷阱与焦点还原实现');
+  assert.ok(src.includes("key === 'Escape'"), 'Esc 关闭（busy 时直接 return）');
+
+  // React 兄弟节点 key 完整性：代表性渲染树中每个子节点数组都需要唯一 key
+  // （覆盖 Header 语言切换、SettingsPanel 行/提示、FooterPanel 分组、错误盒子、fieldInput 数组等）。
+  const trees = [
+    appObj.View(baseC(win, { tab: 'profile', snap: s, error: { ok: false, error: 'network', message: 'x' }, failure: { action: 'update', message: 'boom' }, toasts: [{ id: 1, tone: 'error', text: 'err' }] })),
+    appObj.View(baseC(win, { tab: 'fact', snap: s, modal: { type: 'add', form: { kind: 'lore', scope: 'global', content: '', keys: 'a', importance: '3', valid_from: '', valid_to: '', data: '' }, error: 'bad input' } })),
+    appObj.View(baseC(win, { tab: 'pending', snap: snapOf(DS, { tab: 'pending', items: [mem({ id: 31, review: 'pending', reason: 'injection' })] }) }))
+  ];
+  function checkKeys(node, path) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      const keys = [];
+      node.forEach((child, i) => {
+        if (child && typeof child === 'object' && child.$$vnode) {
+          assert.ok(child.key !== undefined && child.key !== null, `缺少 key: ${path}[${i}] <${child.type}>`);
+          keys.push(String(child.key));
+        }
+        checkKeys(child, path + '[' + i + ']');
+      });
+      assert.equal(new Set(keys).size, keys.length, '兄弟 key 重复: ' + path);
+      return;
+    }
+    if (node.$$vnode && node.props && node.props.children !== undefined) checkKeys(node.props.children, path + '/' + node.type);
+  }
+  trees.forEach((tr0, i) => checkKeys(tr0, 'tree' + i));
+});

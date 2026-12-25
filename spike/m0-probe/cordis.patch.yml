@@ -1,0 +1,5 @@
+# M0 runtime probe bundle for the dsh-soul project.
+- insert:
+    - id: dsh-soul-m0-probe
+      name: '@local/dsh-soul-m0-probe'
+      config: {}

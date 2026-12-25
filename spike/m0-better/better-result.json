@@ -1,0 +1,20 @@
+{
+  "when": "2026-12-24T15:55:57.842Z",
+  "node": "24.22.3",
+  "electron": "44.11.5",
+  "modules": "149",
+  "loaded": false,
+  "error": {
+    "name": "Error",
+    "message": "Cannot find module 'better-sqlite3'\nRequire stack:\n- <workspace>\\dsh-soul\\spike\\m0-better\\index.js",
+    "code": "MODULE_NOT_FOUND",
+    "stack": [
+      "Error: Cannot find module 'better-sqlite3'",
+      "Require stack:",
+      "- <workspace>\\dsh-soul\\spike\\m0-better\\index.js",
+      "    at Module.<anonymous> (node:internal/modules/cjs/loader:1571:15)",
+      "    at wrappedFilename (file:///<DSH_INSTALL>/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2413:36)",
+      "    at Module.relocatedFilename [as _resolveFilename] (file:///<DSH_INSTALL>/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:2436:20)"
+    ]
+  }
+}

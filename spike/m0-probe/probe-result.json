@@ -1,0 +1,146 @@
+{
+  "when": "2026-12-24T15:54:48.775Z",
+  "loadedFrom": "<workspace>\\dsh-soul\\spike\\m0-probe",
+  "config": {},
+  "versions": {
+    "node": "24.22.3",
+    "acorn": "8.18.0",
+    "ada": "4.0.0",
+    "amaro": "1.1.11",
+    "ares": "1.34.9",
+    "brotli": "1.2.0",
+    "cldr": "48.0",
+    "icu": "78.2",
+    "llhttp": "9.4.4",
+    "merve": "1.2.2",
+    "modules": "149",
+    "napi": "10",
+    "nbytes": "0.1.4",
+    "ncrypto": "0.0.1",
+    "nghttp2": "1.70.0",
+    "nghttp3": "",
+    "ngtcp2": "",
+    "openssl": "0.0.0",
+    "simdjson": "4.6.11",
+    "simdutf": "7.7.0",
+    "sqlite": "3.54.1",
+    "tz": "2026e",
+    "undici": "7.30.2",
+    "unicode": "17.0",
+    "uv": "1.52.1",
+    "uvwasi": "0.0.23",
+    "v8": "15.2.124.45-electron.0",
+    "zlib": "1.3.2.1-motley",
+    "zstd": "1.6.0",
+    "electron": "44.11.5",
+    "chrome": "152.0.7977.169"
+  },
+  "execPath": "<DSH_INSTALL>\\DSH\\DeepSeek Harness.exe",
+  "cwd": "C:\\Users\\<user>\\.dsh\\profiles\\desktop",
+  "platform": "win32",
+  "arch": "x64",
+  "dshEnv": {
+    "DSH_CLIENT_VERSION": "0.3.0-rc.5",
+    "DSH_PRIMARY_RUNTIME": "<DSH_INSTALL>\\DSH\\resources\\runtime\\primary-runtime",
+    "DSH_USER_AGENT_SUFFIX": "dsh-profile/desktop"
+  },
+  "os": {
+    "tmpdir": "<TEMP>",
+    "homedir": "C:\\Users\\<user>",
+    "cpus": 8
+  },
+  "sqlite": {
+    "available": true,
+    "exports": [
+      "DatabaseSync",
+      "StatementSync",
+      "Session",
+      "constants",
+      "backup"
+    ],
+    "sqliteVersion": "3.54.1",
+    "rows": [
+      {
+        "id": 1,
+        "body": "喜欢猫和安静的地方"
+      },
+      {
+        "id": 2,
+        "body": "周末去看海"
+      }
+    ],
+    "jsonExtract": 1,
+    "fts5": [
+      {
+        "body": "喜欢猫和安静的地方",
+        "score": -0.000001
+      }
+    ],
+    "fts5Default": [],
+    "closed": true
+  },
+  "ctxKeys": [
+    "fiber"
+  ],
+  "services": {
+    "tools": "object",
+    "systemPrompt": "object",
+    "llm": "object",
+    "webServer": "object",
+    "sessions": "object",
+    "sessionPersistence": "object",
+    "sessionQuery": "object",
+    "sessionProjections": "object",
+    "storage": "object",
+    "storageDomain": "object",
+    "agent": null,
+    "agents": "object",
+    "loader": "object",
+    "plugins": null,
+    "pluginManager": "object",
+    "timeline": "object",
+    "memory": "object",
+    "prompt": null,
+    "commands": "object",
+    "uiConversation": null
+  },
+  "toolRegister": {
+    "ok": true,
+    "disposeType": "function"
+  },
+  "systemPromptSection": {
+    "ok": true,
+    "disposeType": "function"
+  },
+  "stage": "async-done",
+  "optionalImports": {
+    "better-sqlite3": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package 'better-sqlite3' imported from <workspace>\\dsh-soul\\spike\\m0-probe\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    },
+    "node:sqlite": {
+      "ok": true,
+      "keys": [
+        "DatabaseSync",
+        "Session",
+        "StatementSync",
+        "backup",
+        "constants",
+        "default"
+      ]
+    },
+    "@deepseek-ai/dsh-tools": {
+      "ok": false,
+      "error": {
+        "name": "Error",
+        "message": "Cannot find package '@deepseek-ai/dsh-tools' imported from <workspace>\\dsh-soul\\spike\\m0-probe\\index.js",
+        "code": "ERR_MODULE_NOT_FOUND"
+      }
+    }
+  },
+  "existsAtReload": true
+}

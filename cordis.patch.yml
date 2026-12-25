@@ -1,0 +1,5 @@
+# dsh-soul Host 插件：M0 脚手架，仅完成可安装、可激活的注册占位（不注册工具、提示词、路由或任何副作用）。
+- insert:
+    - id: dsh-soul
+      name: '@local/dsh-soul'
+      config: {}

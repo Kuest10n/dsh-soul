@@ -1,0 +1,5 @@
+# M0 spike: better-sqlite3 load test.
+- insert:
+    - id: dsh-soul-m0-better
+      name: '@local/dsh-soul-m0-better'
+      config: {}

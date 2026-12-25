@@ -1,0 +1,20 @@
+{
+  "name": "@local/dsh-soul-m0-probe",
+  "version": "0.0.1",
+  "private": true,
+  "description": "M0 runtime probe for the dsh-soul project.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "name": "@local/dsh-soul",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Kuest10n",
+  "homepage": "https://github.com/Kuest10n/dsh-soul#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kuest10n/dsh-soul.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Kuest10n/dsh-soul/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "memory",
+    "sqlite",
+    "long-term-memory"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  },
+  "type": "module",
+  "description": "Soul Memory: a local-first long-term memory plugin for DSH agents (local SQLite memories, automatic notes, original-quote lookup).",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./client": "./lib/client.js"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

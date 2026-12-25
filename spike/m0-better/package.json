@@ -1,0 +1,23 @@
+{
+  "name": "@local/dsh-soul-m0-better",
+  "version": "0.0.1",
+  "private": true,
+  "description": "M0 spike: can better-sqlite3 load inside the DSH host process?",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml"
+  ],
+  "dependencies": {
+    "better-sqlite3": "^12.4.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

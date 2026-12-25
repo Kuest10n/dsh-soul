@@ -1,0 +1,330 @@
+▶ config
+  ✔ 默认值按计划书 §4.7 全量给出并冻结 (1.3835ms)
+  ✔ loadConfig 深合并、返回副本、数组整体替换 (6.2365ms)
+  ✔ 数值边界与阈值 (4.337ms)
+  ✔ 枚举、必填 baseUrl、未知键与坏结构 (1.0361ms)
+  ✔ resolveDbPath (0.4591ms)
+✔ config (15.1089ms)
+▶ db
+  ✔ nowIso 与注入时钟 (3.8377ms)
+  ✔ 内存库建全量表、索引、视图、触发器并到 user_version=1 (1.8247ms)
+  ✔ 事务 BEGIN IMMEDIATE/COMMIT/ROLLBACK 与同步守卫 (2.2263ms)
+  ✔ memories_fts：插入、更新（新旧内容）、删除同步，并过 integrity-check (3.071ms)
+  ✔ raw_fts：插入、更新（含 deleted）、删除同步 (2.152ms)
+  ✔ visible_memories 隐藏 pending/rejected/archived (4.5994ms)
+  ✔ profile 唯一索引含 scope，归档后释放唯一性 (5.0347ms)
+  ✔ 文件库：WAL、synchronous=FULL、busy_timeout、自动建目录、重开不重复迁移 (67.0286ms)
+✔ db (90.6567ms)
+▶ normalize
+  ✔ tokenize：整词小写去重、单字丢弃、相邻双字去停用字、indexBody 为并集去重 (3.1302ms)
+  ✔ 停用词过滤：整词停用词、全停用字词、双字停用词都不进查询 (1.0627ms)
+  ✔ idf 与 dice (0.5227ms)
+  ✔ estimateTokens：汉字/全角标点 1，其他每 4 字向上取整，>20 连续 ASCII 每 2 字符 1 (0.8495ms)
+  ✔ truncateToTokens：放得下原样返回，句末优先，末尾 … 计入 cap，永不超 cap (7.27ms)
+✔ normalize (13.4405ms)
+▶ scope
+  ✔ 空值归 global，非字符串抛错，Windows 路径规范化并小写 (0.5641ms)
+  ✔ isGlobal 与 scopeMatches (0.1988ms)
+✔ scope (0.9274ms)
+✔ 常量与别名：顺序、默认表、buildNote 即 buildBriefing (2.1371ms)
+✔ 预算样例 1500（standard，默认 0.85）：实测 1273 <= 1275，画像2/进展1/世界书2/事实1 (15.1186ms)
+✔ 预算样例 1500、safetyFactor=1：实测 1499 <= 1500，放入画像2/进展1/世界书2/事实3 (7.126ms)
+✔ 预算样例 500（compact，默认 0.85）：实测 417 <= 425，放入画像2/进展1，世界书与事实整区跳过 (2.5839ms)
+✔ 预算样例 500、safetyFactor=1：实测 499 <= 500 (1.3348ms)
+✔ 预算样例 500（standard 模式，默认 0.85）：只放画像2，实测 410 <= 425 (0.9164ms)
+✔ 极小预算 200/100/50/24/10/1/0：不抛异常、不超预算、usedTokens 与文本一致 (1.5973ms)
+✔ 无候选时便签只有开头声明与结尾标记 (0.6182ms)
+✔ 进展摘要截断：未完成事项优先保留，决定次之，正文最后被截 (1.5606ms)
+✔ episode 的 data 变体：JSON 字符串/对象等价、缺失回退 content、非数组字段忽略 (1.4939ms)
+✔ 固定事实（pinned）优先且稳定；其余保持入参顺序 (0.9388ms)
+✔ 画像排序：user 优先于 persona、同组保持入参顺序、不改入参 (0.9212ms)
+✔ limits 覆盖生效（扁平或按模式整表）；limit=0 的区为空区 (4.3486ms)
+✔ caps 覆盖生效：单条有效上限含省略号，超长内容截到 N token 以内 (1.3252ms)
+✔ 区标题门槛与剩余 24 token 门槛：放不下标题整区跳过，条目放不下就停 (0.484ms)
+✔ 空内容条目被跳过但不阻断后续条目 (0.365ms)
+✔ selectBudget：budgetApplied = floor(budget * safetyFactor)，safetyFactor 夹取与默认值 (0.4463ms)
+✔ locale：zh/en 切换文案，未知回退 zh；开头、区标题、来源、子行标签均本地化 (1.9016ms)
+✔ sourceLabel：origin 四类映射、review 状态覆盖、未知值兜底 (0.6054ms)
+✔ formatDate：纯日期保留、带时间 ISO 按 UTC、毫秒/Date、无效回退 now、都无效为空 (0.7518ms)
+✔ renderItem：非 episode 返回 content 文本；episode 结构化；缺 kind 时按 type 兜底 (0.522ms)
+✔ 入参健壮性：不修改 items，不改写 data 字符串/对象，caps/limits 缺项回退默认 (4.3123ms)
+✔ splitRangeForInput：按截断后码点字数累计切连续范围；单条超限单独成段；空输入 []；升序输入 (14.7435ms)
+✔ enqueueJob / enqueueJobs：插入 pending 行；唯一 (session,from) 冲突返回已有 id；校验与整批原子 (5.6685ms)
+✔ claimNextJob：一条 UPDATE…RETURNING 原子认领；两 worker 不重复；租约 10 分钟严格过期才可重领；到期按 next_run_at,id 顺序 (4.9542ms)
+✔ settleJob：成功 done；失败 attempts+1 与退避 [1,5,15,60] 分钟；第 5 次失败 dropped；只结算 running (5.2497ms)
+✔ recoverJobs：对每个有 done 任务的会话，按数值最大 to 之后的未覆盖原话补建；幂等；无 done 不动；按 maxInputChars 分段 (19.3891ms)
+✔ addEpisode：权限/校验、首次新增（llm 与 system 偏差）、注入→pending、敏感拒绝不落库并记 blocked_audit (32.0349ms)
+✔ addEpisode：同一任务重跑更新同一条（version+1、content/data/review 重算、历史 op=update），不新增行 (5.7313ms)
+✔ attachRaw 幂等、缺 store.db 抛错 (3.5385ms)
+✔ addRawMessage：校验、插入、FTS 触发器同步、返回 id/inserted (6.719ms)
+✔ addRawMessage：超过 config.raw.maxChars 按码点截断（emoji 不劈开、不产生落单代理项） (6.7581ms)
+✔ addRawMessage：唯一键 (session_id,msg_index) 冲突时更新同一条（保留 id/created_at，重置 deleted），FTS 同步更新 (6.9859ms)
+✔ searchRaw：FTS5 中文词元 OR、bm25 排序、未删除过滤、preview≤200 码点带截断标记、limit 保护 (12.806ms)
+✔ readRaw：按码点分页 offset/maxChars、nextOffset/truncated、not_found/已删除、参数校验 (2.7494ms)
+✔ getRawMessage 返回整行（含已删除），不存在返回 null (4.6959ms)
+✔ extractUserTexts：只取真实用户文本块，跳过合成消息与工具续步 (3.0469ms)
+✔ deriveScope：优先 session.header.cwd → 项目 scope，否则 global (2.54ms)
+✖ applyRuntime：注册 systemPrompt section（name/order/interpolate/retirement），文本恒定且不抛 (10.7023ms)
+✔ applyRuntime：inject.enabled=false 时不注册 section、不注入消息 (3.0266ms)
+✔ applyRuntime：没有 systemPrompt 时退化为 ctx.inject 注册，仍缺服务则只记日志不崩 (2.3559ms)
+✔ 无候选：只追加一条带 dsh-soul 来源的声明+结尾便签；原消息 id/顺序/引用不变 (8.3753ms)
+✖ 无真实用户发言（工具续步 / 空批次 / 纯合成消息）时不追加任何消息 (4.3051ms)
+✔ next() 返回 reject 时原样透传，不追加消息 (11.5769ms)
+✔ next() 抛错时错误向上传播（不吞掉上层拒绝） (3.9628ms)
+✔ 保留 decision 其它字段（如 startsRequestSeries）与批次内非人类消息 (3.2712ms)
+✔ 世界书：关键词命中才注入（含触发词文本），不命中不注入 (9.3521ms)
+✔ 事实：FTS 检索命中可见事实并注入；pending 事实绝不进模型 (7.8732ms)
+✖ 固定事实：最多 3 条、排事实区最前、每条截断到 100 token；无关键词也注入 (13.511ms)
+✔ 固定事实排在其他检索事实之前；普通事实仍按 FTS 命中补充 (17.9298ms)
+✔ 最近进展：固定进展优先，其次最新一条；最多 2 条（标准） (4.8845ms)
+✔ 画像：scope 优先本工作区、回退 global；修改画像后下一次装配立即变化 (11.3072ms)
+✖ 预算：标准档默认 1500、压缩档 500，实际注入 token 均不超过 budget×safetyFactor (41.9602ms)
+✔ 预算：自定义 standard/compact 预算与 safetyFactor 生效，仍不超 (40.8568ms)
+✖ 预算极小：只放得下声明时仍有注入消息；预算为 0 时不追加消息 (6.114ms)
+✔ 配置非法：插件不崩，回退默认配置并记日志；部分配置走默认合并 (4.053ms)
+✔ 降级：store 查询全部抛错时仍回退为声明+结尾便签并记日志；compose 抛错时不破坏本轮消息 (2.8768ms)
+✔ 降级：打开数据库失败（openStore 抛错）时 preStep 原样透传且只记一次日志 (0.4608ms)
+✔ recordAccess 失败不影响本轮注入 (3.1178ms)
+✔ 文件库：懒打开、自动创建父目录、跨实例持久化、清理时关闭 (34.96ms)
+✔ applyRuntime：apply 不读写数据库、不抛错；重复 dispose 幂等 (1.2611ms)
+✔ 共存检测：coexist.mode on/off/auto 决定 compact/standard；检测到 billion-context 用压缩档 (6.8413ms)
+✔ locale：en 使用英文引导/声明；默认 zh (3.9783ms)
+✔ 静态 section 文本在多个 runtime 实例间逐字节一致（缓存稳定） (3.7606ms)
+SAMPLES_REPORT [{"id":"r01-memory-plugin-search-plan","tool":1,"inj":1,"topId":1,"topRel":0.5464,"topScore":2.0928},{"id":"r02-my-previous-search-plan","tool":1,"inj":1,"topId":1,"topRel":0.5464,"topScore":2.0928},{"id":"r03-ml-course","tool":1,"inj":1,"topId":2,"topRel":0.5464,"topScore":1.9928},{"id":"r04-long-query-31-tokens","tool":10,"inj":6,"topId":1,"topRel":0.0943,"topScore":1.1886},{"id":"r05-long-message-with-performance-issue","tool":10,"inj":1,"topId":3,"topRel":0.1386,"topScore":1.1773},{"id":"r06-stopword-only-fragment","tool":0,"inj":0,"topId":null,"topRel":null,"topScore":null},{"id":"r07-continue","tool":0,"inj":0,"topId":null,"topRel":null,"topScore":null},{"id":"r08-that-one","tool":0,"inj":0,"topId":null,"topRel":null,"topScore":null},{"id":"r09-write-a-sort-algorithm","tool":0,"inj":0,"topId":null,"topRel":null,"topScore":null},{"id":"r10-ai-noise-and-top","tool":2,"inj":2,"topId":6,"topRel":1,"topScore":2.9},{"id":"r11-what-drink-do-i-like","tool":4,"inj":0,"topId":4,"topRel":0.3691,"topScore":1.6383},{"id":"r12-search-plan-two-words","tool":1,"inj":1,"topId":1,"topRel":1,"topScore":3},{"id":"r13-coffee-single-rare-word","tool":1,"inj":1,"topId":4,"topRel":1,"topScore":2.9},{"id":"r14-tea-single-rare-word","tool":1,"inj":1,"topId":5,"topRel":1,"topScore":2.8},{"id":"r15-prepare-ielts","tool":1,"inj":1,"topId":8,"topRel":1,"topScore":2.9},{"id":"r16-peanut-allergy","tool":1,"inj":1,"topId":9,"topRel":1,"topScore":3},{"id":"r17-backend-engineer","tool":1,"inj":1,"topId":15,"topRel":1,"topScore":2.8},{"id":"r18-half-marathon","tool":1,"inj":1,"topId":22,"topRel":1,"topScore":2.8},{"id":"r19-my-coffee-preference","tool":1,"inj":1,"topId":4,"topRel":0.4026,"topScore":1.7052},{"id":"r20-do-i-like-coffee","tool":10,"inj":4,"topId":4,"topRel":0.85,"topScore":2.6},{"id":"r21-weekend","tool":1,"inj":1,"topId":25,"topRel":1,"topScore":2.7},{"id":"r22-hobbies-weekend","tool":10,"inj":1,"topId":25,"topRel":0.26,"topScore":1.2201},{"id":"r23-thanks-all-stopwords","tool":0,"inj":0,"topId":null,"topRel":null,"topScore":null},{"id":"r24-budget-common-word-limitation","tool":2,"inj":0,"topId":11,"topRel":1,"topScore":2.8},{"id":"r25-budget-900","tool":1,"inj":1,"topId":12,"topRel":1,"topScore":2.8},{"id":"r26-budget-100","tool":2,"inj":1,"topId":11,"topRel":0.85,"topScore":2.5},{"id":"r27-ielts-bigram-only-limitation","tool":1,"inj":0,"topId":8,"topRel":0.15,"topScore":1.2}]
+✔ attachSearch 幂等、缺 store.db 抛错 (4.0405ms)
+✔ FTS 中文整词召回与 rel/综合分公式（importance 与 recency） (19.4177ms)
+✔ 双字兜底：整词未命中、相邻双字命中也能召回 (5.9077ms)
+✔ rel = 0.85*加权覆盖率 + 0.15*子串加分（按 idf 真值手工复算） (4.2519ms)
+✔ 注入判定分支1：整词命中≥2（即便每个词都是高频词） (4.3872ms)
+✔ 注入判定分支2：单个整词且 idf≥ln(N/2) 才注入（df=1 过、df=2 不过） (18.0544ms)
+✔ 注入判定分支3：双字命中≥3 且 rel≥0.5（idf 低、整词仅 1 个也能注入）；rel<0.5 不注入 (15.5058ms)
+✔ stale：注入时 rel<0.7 排除、rel≥0.7 保留；工具式照常带 stale 标记返回 (5.6733ms)
+✔ scope 隔离与 global 合并、visible 过滤、kind 过滤、limit 保护 (8.1772ms)
+✔ 排序：pinned 优先 → 综合分（2rel+0.5recency+0.5importance/5）→ updated_at → id (9.3642ms)
+✔ getProfiles：scope 优先、user 先于 persona、缺失跳过、可见过滤 (4.705ms)
+✔ getLatestEpisode：按 Date.parse 取最大 updated_at（同刻取大 id）、scope 可见、data 解析 (8.0996ms)
+✔ matchLore：纯中文≥2 子串、含 ASCII 字母数字整词、单字子串、pinned 优先/updated 降序、scope (4.7724ms)
+✔ recordAccess：只动未归档行的 last_accessed_at/access_count，不改 updated_at/version/content，不写历史 (3.0299ms)
+✔ markStale：valid_to 过期、久未访问（严格 > daysUnused）、minImportance、pinned 豁免、幂等、开关 (8.1872ms)
+✔ 1001 语料 × 27 个 RETRIEVAL_SAMPLES：期望命中/不命中/空结果/注入漏召/置顶排序 (168.2872ms)
+✔ 校验：addMemory 非法输入返回 invalid 且不落库、不写历史 (5.2258ms)
+✔ 校验：content trim 后 1..4000，4000 通过、4001 拒绝，存 trimmed 值；LENGTH=4000 (16.749ms)
+✔ 校验：lore 必须有 keys（逗号分隔去空项、去重），profile 的 keys 只能是 user/persona (5.2032ms)
+✔ data 规范化：接受普通对象或 JSON 对象字符串（重写为紧凑 JSON），拒绝非对象/非 JSON (3.2135ms)
+✔ add 权限矩阵 ui：profile/lore/fact/episode 全部 auto 入库，origin=user (3.9071ms)
+✔ add 权限矩阵 llm：profile/episode forbidden，lore → pending(lore_requires_review)，fact → auto(llm) (3.4116ms)
+✔ add 权限矩阵 tool：profile/episode forbidden，lore → pending，fact → auto(tool) (2.9029ms)
+✔ add 权限矩阵 import：四类全部 pending(import)、origin=import、不进 visible (3.5217ms)
+✔ add 权限矩阵 system 一律 forbidden；未知 by 抛 TypeError (2.5692ms)
+✔ strictReview：llm/tool 写 fact 转 pending(strict)，lore 也按 strict 归因，ui 不受影响 (5.4983ms)
+✔ 敏感规则 token：sk-/pk-/AKIA/ghp_/github_pat_/xoxb-/xoxp-/AIza/eyJ 且后续长度足够 (0.4099ms)
+✔ 敏感规则：PRIVATE KEY 与关键词+分隔符（中英文）命中 (0.2887ms)
+✔ 敏感规则：手机号（含空格/短横线分隔）与 18 位身份证 (0.1794ms)
+✔ 敏感规则：良性文本不误报；maskPreview 只保留原文前 2 码点 + 星号 (0.2229ms)
+✔ normalizeForExact / numbersOf / negationFlags 纯函数行为 (0.4171ms)
+✔ 敏感拦截：ui 未放行被拒并写 blocked_audit（打码、不含全文），memories/history 均不落库 (1.6742ms)
+✔ 敏感拦截：llm/tool/import 被拒并审计；llm/tool 设 sensitiveApproved 无效；ui 放行进 pending(sensitive_released) (3.0712ms)
+✔ 敏感拦截：data 字段中的敏感内容同样拦截，preview 取 data 侧原文前 2 码点 (1.7225ms)
+✔ detectInjection：中英文规则全部命中，大小写不敏感，NFKC + 去零宽字符，返回 { hit, rules } (0.5196ms)
+✔ add 注入：llm/tool fact 命中（content 或 data）→ pending(injection)，ui 命中仍 auto (11.3494ms)
+✔ update 注入：已批准内容被 llm/tool 改写命中后重新 pending(injection)；仅改 importance 不重判；ui 改写不触发 (6.0594ms)
+✔ 去重样例①：用户喜欢咖啡 → 用户喜欢茶 = pending/duplicate（0.666…），旧记忆不变、不写旧历史 (2.7603ms)
+✔ 去重样例②：花生过敏 → 不过敏 = pending/correction（0.727…），数字/否定词差异优先于 duplicate (3.017ms)
+✔ 去重样例③：预算 100 万 → 900 万 = pending/correction（0.75） (2.8987ms)
+✔ 去重样例④：完全相同（含标点/空白差异）= duplicate_exact，不新增、不写历史、写 debug 日志 (3.6408ms)
+✔ 去重样例⑤：咖啡 → 雅思直接新增（0.222… < 0.4），review auto、无 reason、无 dedup 字段 (2.7597ms)
+✔ 去重范围：profile/episode 新增不走判重（即使与已有记忆一字不差） (2.6828ms)
+✔ 去重范围：仅当前 scope+global 的可见记忆参与召回；不同工作区 scope 互不判重 (4.1611ms)
+✔ 去重范围：pending 与 archived 行不可见，不参与判重；归档后同文可重新新增 (4.0758ms)
+✔ 去重 reason 优先级：已 pending 的（injection/lore/import/strict）保留原 reason，但附 dedup 标记与 dup_candidate_id (11.8112ms)
+✔ findDedupCandidates：FTS 召回当前 scope+global 的 visible，按 Dice 降序、同分 id 升序，limit 截断，空查询返回 [] (8.446ms)
+✔ classifyDedup 纯函数：5 样例实际数字 + 阈值/顺序分支 (0.5147ms)
+✔ update 字段语义：只改 patch 中已提供的字段，重算 index_body，version+1，写 op=update 整行快照 (7.2025ms)
+✔ update 权限：ui 四类可改（profile 仅 ui）；llm 可改 fact/episode；tool 仅 fact；import/system 拒绝 (7.2422ms)
+✔ 白名单：llm/tool 不在 allowedIds（含空数组）→ not_in_whitelist 并写日志；在集合内成功；ui 忽略白名单 (4.6838ms)
+✔ 固定条目：llm/tool 改/归档被拒（forbidden），在 allowedIds 内也一样；ui 可改/归档/取消固定 (5.0888ms)
+✔ 乐观锁：expectedVersion 不符 → version_conflict(currentVersion)，不改数据、不写历史；成功 version+1 (3.9387ms)
+✔ update 敏感：命中一律拒绝（ui/llm/tool 同），写 blocked_audit，不落库、不升版本、不写历史 (3.5513ms)
+✔ update/archive 可见性：不存在、待确认（pending）、已归档 → not_found (3.6166ms)
+✔ update stale 语义：正文原文变化才清 stale=0；仅改 importance/data/keys 或 content 原文未变则保留 stale (4.5051ms)
+✔ archive/restore（ui）：四类可归档与恢复，visible 不返回归档行，写 archive/restore 整行快照历史，重复操作 unchanged (8.3209ms)
+✔ archive/restore 权限：llm 仅 fact/episode 且白名单内；tool 仅 fact 且白名单内；lore/profile 仅 ui；import/system 拒绝 (9.5016ms)
+✔ setPinned：仅 ui；非 ui → forbidden；不存在/已归档/待确认 → not_found；成功写 update 历史、version+1；profile 也可固定 (3.972ms)
+✔ profile 唯一 (kind,scope,keys)：冲突 → profile_exists(existingId)；归档释放索引；恢复冲突 → profile_exists；不同 scope 互不影响 (4.3653ms)
+✔ restoreVersion：恢复旧版整行字段生效（id 不变）、version+1、追加 restore_version 历史（changed_by=user，快照=恢复后整行） (3.2107ms)
+✔ restoreVersion：lore 的 keys/data/index_body 随快照恢复；归档行可按旧快照复活；review/stale 按快照还原 (4.0651ms)
+✔ restoreVersion：profile 恢复成未归档且同 (scope,keys) 已有活跃画像 → profile_exists(existingId)，不写历史、不改行 (3.0064ms)
+✔ restoreVersion：非 ui → forbidden；historyId 不存在/非法/目标记忆已删除 → not_found；返回码都在固定集合内 (2.1145ms)
+✔ listBlockedAudit：初始 []；60 条后上限 50 条最旧淘汰，条目仅 {at,kind,by,rules,preview} 且不含全文；损坏/非数组返回 [] (9.8713ms)
+✔ 日志回调抛错不影响业务；重复丢弃 / 白名单拒绝都会尝试写日志 (4.9323ms)
+✔ 错误码契约：所有业务拒绝只返回固定 8 个 error 之一、不抛异常；成功响应字段齐全 (4.1949ms)
+✔ scope 规范化：缺省/空串/字面量 global → global；工作区路径 → normalizeScope(路径)；非法类型 → invalid (2.9966ms)
+✔ attachTransfer：幂等、缺 store.db 抛错；空库导出形态 (6.133ms)
+✔ exportAll：memories 含可见+已归档+pending、不含 rejected；raw 不含 deleted；按 id / (session,msg_index) 升序；installationId (7.4201ms)
+✔ exportAll：敏感命中默认打码（content 首 2 码点+*、data 置 {}、raw 文本打码）；includeSensitive=true 原样导出只计数 (3.6314ms)
+✔ importAll：导入为 origin=import、review=pending、新 id、历史 add/import；重复导入全部跳过；不改不删已有 (9.5339ms)
+✔ importAll：容错校验——逐条拒绝非法项并继续；合法项入库；非法项不占去重位；错误索引与原因 (4.0075ms)
+✔ importAll：参数与 schema 校验（payload、schemaVersion、memories、by） (1.6803ms)
+✔ 往返：源库导出（脱敏后的敏感内容）导入空库后同样处于 pending；导出再导入不再新增（幂等） (5.6024ms)
+ℹ tests 159
+ℹ suites 4
+ℹ pass 154
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 926.8671
+
+✖ failing tests:
+
+test at test\runtime.test.js:114:1
+✖ applyRuntime：注册 systemPrompt section（name/order/interpolate/retirement），文本恒定且不抛 (10.7023ms)
+  AssertionError [ERR_ASSERTION]: 静态引导应保持短小
+      at TestContext.<anonymous> (file:///<workspace>/dsh-soul/test/runtime.test.js:138:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at test\runtime.test.js:214:1
+✖ 无真实用户发言（工具续步 / 空批次 / 纯合成消息）时不追加任何消息 (4.3051ms)
+  AssertionError [ERR_ASSERTION]: Values have same structure but are not reference-equal:
+  
+  {
+    kind: 'enter',
+    messages: []
+  }
+  
+      at TestContext.<anonymous> (file:///<workspace>/dsh-soul/test/runtime.test.js:217:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { kind: 'enter', messages: [] },
+    expected: { kind: 'enter', messages: [] },
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test\runtime.test.js:295:1
+✖ 固定事实：最多 3 条、排事实区最前、每条截断到 100 token；无关键词也注入 (13.511ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///<workspace>/dsh-soul/test/runtime.test.js:301:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test\runtime.test.js:417:1
+✖ 预算：标准档默认 1500、压缩档 500，实际注入 token 均不超过 budget×safetyFactor (41.9602ms)
+  TypeError: Cannot read properties of undefined (reading 'fact')
+      at TestContext.<anonymous> (file:///<workspace>/dsh-soul/test/runtime.test.js:437:32)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+test at test\runtime.test.js:460:1
+✖ 预算极小：只放得下声明时仍有注入消息；预算为 0 时不追加消息 (6.114ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + {
+  +   message: {
+  +     content: [
+  +       {
+  +         text: '…',
+  +         type: 'text'
+  +       }
+  +     ],
+  +     id: 'b23c81aa-c14d-4953-a7df-7a2efc130b67',
+  +     role: 'user',
+  +     source: {
+  +       kind: 'dsh-soul'
+  +     }
+  +   },
+  +   mode: 'compact',
+  +   note: {
+  +     budgetApplied: 1,
+  +     budgetTokens: 1,
+  +     droppedCounts: {
+  +       episode: 0,
+  +       fact: 0,
+  +       lore: 0,
+  +       profile: 0
+  +     },
+  +     includedIds: [],
+  +     locale: 'zh',
+  +     mode: 'compact',
+  +     safetyFactor: 1,
+  +     sections: [
+  +       {
+  +         dropped: 0,
+  +         header: '【画像】',
+  +         included: 0,
+  +         reason: 'budget-below-pre',
+  +         status: 'skipped',
+  +         type: 'profile'
+  +       },
+  +       {
+  +         dropped: 0,
+  +         header: '【最近进展】',
+  +         included: 0,
+  +         reason: 'budget-below-pre',
+  +         status: 'skipped',
+  +         type: 'episode'
+  +       },
+  +       {
+  +         dropped: 0,
+  +         header: '【世界书】',
+  +         included: 0,
+  +         reason: 'budget-below-pre',
+  +         status: 'skipped',
+  +         type: 'lore'
+  +       },
+  +       {
+  +         dropped: 0,
+  +         header: '【相关事实】',
+  +         included: 0,
+  +         reason: 'budget-below-pre',
+  +         status: 'skipped',
+  +         type: 'fact'
+  +       }
+  +     ],
+  +     text: '…',
+  +     truncatedIds: [],
+  +     usedTokens: 1
+  +   },
+  +   scope: 'global'
+  + }
+  - null
+  
+      at TestContext.<anonymous> (file:///<workspace>/dsh-soul/test/runtime.test.js:475:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { message: { id: 'b23c81aa-c14d-4953-a7df-7a2efc130b67', role: 'user', content: [Array], source: [Object] }, note: { text: '…', locale: 'zh', mode: 'compact', budgetTokens: 1, safetyFactor: 1, budgetApplied: 1, usedTokens: 1, includedIds: [], truncatedIds: [], droppedCounts: [Object], sections: [Array] }, scope: 'global', mode: 'compact' },
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

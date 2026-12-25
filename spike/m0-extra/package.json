@@ -1,0 +1,11 @@
+{
+  "name": "@local/dsh-soul-m0-extra",
+  "version": "0.0.1",
+  "private": true,
+  "description": "M0 extra probe for the dsh-soul project (zod, duplicate tool registration, own data dir).",
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js" },
+  "files": ["index.js", "cordis.patch.yml"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

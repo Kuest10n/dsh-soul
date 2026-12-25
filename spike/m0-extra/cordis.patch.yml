@@ -1,0 +1,5 @@
+# M0 extra probe for dsh-soul: dependency, tool-name collision and plugin-owned data dir checks.
+- insert:
+    - id: dsh-soul-m0-extra
+      name: '@local/dsh-soul-m0-extra'
+      config: {}

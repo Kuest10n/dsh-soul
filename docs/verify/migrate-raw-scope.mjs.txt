@@ -1,0 +1,98 @@
+// One-off migration: re-scope legacy raw_messages rows stuck at scope='global'
+// (schema v2 migration backfilled DEFAULT 'global') to their true project scope,
+// resolved from the DSH session directory first frame's cwd field.
+// Safety: backup first (db.backup or VACUUM INTO), single transaction, busy_timeout.
+'use strict';
+import { DatabaseSync } from 'node:sqlite';
+import { resolve } from 'node:path';
+import { readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { zstdDecompressSync } from 'node:zlib';
+
+// Redacted for publication: replace the placeholders with the real DSH home / workspace before use.
+const DB = '<DSH_HOME>/state/dsh-soul/soul.db';
+const SESSIONS_ROOT = '<DSH_HOME>/sessions';
+const OUT = '<workspace>/.tmp/migrate-raw-scope-out.json';
+
+function normalizeScope(input) {
+  if (input === undefined || input === null || String(input).trim() === '') return 'global';
+  let raw = String(input).trim();
+  if (/^project:/iu.test(raw)) raw = raw.slice('project:'.length).trim();
+  let abs = resolve(raw).replace(/\\/g, '/');
+  abs = abs.replace(/\/+$/u, '');
+  if (/^[A-Za-z]:$/u.test(abs)) abs += '/';
+  abs = abs.toLowerCase();
+  return `project:${abs}`;
+}
+
+function findSessionBucket(sid) {
+  for (const b of readdirSync(SESSIONS_ROOT)) {
+    if (existsSync(`${SESSIONS_ROOT}/${b}/${sid}/session.v4.jsonl.zstd`)) return `${SESSIONS_ROOT}/${b}/${sid}`;
+  }
+  return null;
+}
+
+function sessionCwd(sid) {
+  const dir = findSessionBucket(sid);
+  if (!dir) return null;
+  const head = zstdHead(`${dir}/session.v4.jsonl.zstd`);
+  if (!head || typeof head.cwd !== 'string') return null;
+  return head.cwd;
+}
+
+function zstdHead(file) {
+  const buf = readFileSync(file);
+  const out = zstdDecompressSync(buf); // first frame = session header
+  try { return JSON.parse(out.toString('utf8')); } catch { return null; }
+}
+
+const db = new DatabaseSync(DB);
+db.exec('PRAGMA busy_timeout=10000');
+
+// 1. backup
+const backupPath = DB.replace(/\.db$/, '') + `.backup-prescope-${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
+let backupMethod = 'none';
+try {
+  await db.backup(backupPath);
+  backupMethod = 'db.backup';
+} catch (e) {
+  db.exec(`VACUUM INTO '${backupPath}'`);
+  backupMethod = 'VACUUM INTO';
+}
+
+// 2. enumerate legacy rows
+const rows = db.prepare("SELECT id, session_id FROM raw_messages WHERE scope='global' ORDER BY id").all();
+const report = { startedAt: new Date().toISOString(), backupPath, backupMethod, legacyRows: rows.length, planned: [], updated: 0, unresolvable: [], metaNote: null };
+
+for (const r of rows) {
+  const cwd = sessionCwd(r.session_id);
+  if (!cwd) { report.unresolvable.push({ id: r.id, sessionId: r.session_id }); continue; }
+  report.planned.push({ id: r.id, sessionId: r.session_id, cwd, newScope: normalizeScope(cwd) });
+}
+
+// 3. apply in one transaction
+db.exec('BEGIN IMMEDIATE');
+try {
+  const upd = db.prepare("UPDATE raw_messages SET scope=? WHERE id=? AND scope='global'");
+  for (const p of report.planned) {
+    const n = upd.run(p.newScope, p.id).changes;
+    report.updated += n;
+  }
+  db.exec('COMMIT');
+} catch (e) {
+  db.exec('ROLLBACK');
+  report.error = String(e && e.message);
+  db.close();
+  writeFileSync(OUT, JSON.stringify(report, null, 2));
+  console.error('MIGRATION FAILED:', report.error);
+  process.exit(1);
+}
+
+// 4. verify
+report.afterScopeCounts = db.prepare('SELECT scope, count(*) c FROM raw_messages GROUP BY scope ORDER BY scope').all();
+report.integrity = db.prepare('PRAGMA quick_check').get();
+const ftsRows = db.prepare("SELECT count(*) c FROM raw_fts WHERE raw_fts MATCH 'session'").get(); // smoke: fts still queryable
+report.ftsSmokeCount = ftsRows.c;
+report.finishedAt = new Date().toISOString();
+db.close();
+writeFileSync(OUT, JSON.stringify(report, null, 2));
+console.log(JSON.stringify({ updated: report.updated, legacyRows: report.legacyRows, unresolvable: report.unresolvable.length, afterScopeCounts: report.afterScopeCounts, integrity: report.integrity, backupMethod, backupPath }, null, 2));

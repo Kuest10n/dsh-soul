@@ -1,0 +1,22 @@
+# 依赖与本机运行产物
+node_modules/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# 本机备份与临时标记
+docs/backups/
+.m5d_ts
+
+# 从已安装 DSH 抽取的第三方参考源码（仅本地调研用，不再分发）
+spike/m2-ref/
+
+# 打包与其他运行期产物
+*.tgz
+.env
+.env.*
+soul.db
+*.db-wal
+*.db-shm
+.tmp/
