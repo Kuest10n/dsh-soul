@@ -387,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 598, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys');
+  assert.equal(zk.length, 604, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -848,31 +848,21 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
       mem({ id: 22, kind: 'profile', review: 'pending', origin: 'tool', keys: 'user', content: '候选记忆 B', reason: 'injection' })
     ], total: 2, page: 1, pages: 1
   });
-  const tree = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [21] }));
+  const tree = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [] }));
   const text = textOf(tree);
-  assert.ok(text.includes(tr('pending.hint')));
-  assert.ok(text.includes(tr('pending.sensitiveWarn')));
-  assert.ok(text.includes(tr('pending.injectionWarn')));
-  assert.ok(text.includes(tr('pending.profileWarn')));
+  // 窄卡：不重复「为什么在这」，只给一条原因；去重候选只出现一次
+  // #21 带去重候选：只显示「疑似重复」，不再重复原因
   assert.ok(text.includes(tr('badge.dup', { id: 3 })));
-  assert.ok(text.includes(tr('pending.selected', { n: 1 })));
-  const cards = findByClass(tree, 'ds-soul-card');
+  assert.equal(text.includes(tr('reason.sensitive_released')), false, '去重徽章与原因徽章不重复同一件事');
+  assert.ok(text.includes(tr('reason.injection')), '#22 没有去重候选，显示原因');
+  assert.equal(text.includes(tr('pending.sensitiveWarn')), false, '原因徽章取代了重复的警示行');
+  const cards = findByClass(tree, 'ds-soul-wcard');
   assert.equal(cards.length, 2);
-  // scope to the cards: the maintenance footer also renders the exportSensitive checkbox
-  const checks = findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox');
-  assert.equal(checks.length, 2);
-  assert.equal(checks[0].props.checked, true);
-  assert.equal(checks[1].props.checked, false);
-  assert.equal(checks[0].props['aria-label'], tr('act.selectItem', { id: 21 }));
-  // bulk buttons exist and are enabled only when a selection exists
+  assert.equal(findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox').length, 0, '窄卡没有勾选框');
   const bulkApprove = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'));
   assert.equal(bulkApprove.length, 1);
-  assert.equal(bulkApprove[0].props.disabled, false);
-  const treeNoSel = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [] }));
-  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'))[0].props.disabled, true);
-  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approve') + ' #21').length, 1);
-  assert.equal(findAll(treeNoSel, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.reject') + ' #22').length, 1);
-
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approve') + ' #21').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.reject') + ' #22').length, 1);
   // pending empty
   const empty = snapOf(DS, { tab: 'pending', items: [], total: 0, pages: 0 });
   const emptyTree = appObj.View(baseC(win, { tab: 'pending', snap: empty }));
@@ -910,28 +900,29 @@ test('app: View blocked tab — masked preview only, plaintext never leaks from 
   const tree = appObj.View(baseC(win, { tab: 'blocked', snap: s }));
   const text = textOf(tree);
   assert.ok(text.includes('sk-***…(已打码 24 字符)'), 'masked preview is shown');
-  assert.ok(text.includes('sensitive_api_key'));
-  assert.ok(text.includes('secret_like'));
-  assert.ok(text.includes(tr('blocked.rulesTitle')));
-  assert.ok(text.includes(tr('blocked.explain')));
-  assert.ok(text.includes(tr('blocked.rulesKnown')));
-  assert.ok(text.includes(tr('blocked.index', { index: 0 })));
-  assert.ok(text.includes(tr('blocked.at') + ' ' + DS.util.fmtTime('2026-12-24T10:00:00.000Z')));
+  assert.ok(text.includes('sensitive_api_key，secret_like'), 'rule names are joined on one badge');
+  assert.ok(text.includes(tr('badge.blocked')), 'the card is labelled 已拦截');
+  assert.ok(text.includes(DS.util.fmtTime('2026-12-24T10:00:00.000Z')), 'time is the card meta');
+  assert.equal(text.includes(tr('blocked.rulesTitle')), false, 'no verbose intro row any more');
   // no plaintext anywhere in the rendered tree, by value or by JSON serialisation
   assert.equal(text.includes(PLAINTEXT), false, 'plaintext never appears in rendered text');
   assert.equal(JSON.stringify(tree).includes(PLAINTEXT), false, 'plaintext never reaches vnode props');
   assert.equal(JSON.stringify(tree).includes('deleted_content'), false, 'whitelist only: extra fields are not copied');
-  // release button present and labelled
+  // 转为待确认 + 忽略，两个动作且都能点
   const release = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.release'));
   assert.equal(release.length, 1);
-
+  const dismiss = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.dismiss'));
+  assert.equal(dismiss.length, 1, 'blocked cards can be dismissed');
+  let dismissed = null;
+  const tree2 = appObj.View(baseC(win, { tab: 'blocked', snap: s, onDismissBlocked(it) { dismissed = it; } }));
+  findAll(tree2, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.dismiss'))[0].props.onClick();
+  assert.equal(dismissed && dismissed.index, 0, 'dismiss hands the audit index to the caller');
   // rules fall back to item rules when stats carry none, and empty state works
   const s2 = snapOf(DS, { tab: 'blocked', items: [{ index: 0, at: '2026-12-24T10:00:00.000Z', kind: 'lore', by: 'tool', rules: ['pii'], preview: '張**' }], total: 1, stats: { counts: {}, rules: [] } });
   same(s2.stats.rules, [], 'fixture has no rule names in stats');
   assert.equal(s2.items[0].rules[0], 'pii', 'item keeps its own rule names');
   const t3 = textOf(appObj.View(baseC(win, { tab: 'blocked', snap: s2 })));
-  assert.ok(t3.includes('pii'));
-  assert.ok(t3.includes(tr('blocked.rulesFromItems')));
+  assert.ok(t3.includes('pii'), 'fallback rules still show on the card');
   const empty = snapOf(DS, { tab: 'blocked', items: [], total: 0, pages: 0 });
   assert.ok(textOf(appObj.View(baseC(win, { tab: 'blocked', snap: empty }))).includes(tr('state.emptyBlocked')));
   assert.ok(textOf(appObj.View(baseC(win, { tab: 'blocked', snap: empty, query: 'x' }))).includes(tr('state.emptyFiltered')));
@@ -1708,14 +1699,14 @@ test('M5-D app: 归档/彻底删除、待确认已处理视图、去重原因只
   ] });
   tree = appObj.View(baseC(win, { tab: 'pending', snap: pendingSnap }));
   let t = textOf(tree);
-  const dedupWarn = tr('pending.dedupWarn', { id: '#9' });
-  assert.equal(t.split(dedupWarn).length - 1, 1, '去重提示只出现一次（warn 与 reason 不重复显示）');
+  const dupBadge = tr('badge.dup', { id: 9 });
+  assert.equal(t.split(dupBadge).length - 1, 1, '去重提示只出现一次（warn 与 reason 不重复显示）');
   assert.equal(t.includes(tr('reason.dedup_duplicate')), false);
   assert.ok(t.includes(tr('reason.other')), '未知原因码显示「其它原因」');
   // 历史视图同样不重复：MemoryCard 的 reason 行对 dedup 用单一提示
   tree = appObj.View(baseC(win, { tab: 'fact', snap: snapOf(DS, { tab: 'fact', items: [mem({ id: 23, reason: 'dedup_correction', dedupCandidateId: 9 })] }) }));
   t = textOf(tree);
-  assert.equal(t.split(dedupWarn).length - 1, 1);
+  assert.equal(t.split(tr('pending.dedupWarn', { id: '#9' })).length - 1, 1);
   assert.equal(t.includes(tr('reason.dedup_correction')), false);
 
   // 「已处理」切换：待确认分区渲染查看下拉（pending/approved/rejected），变更触发 onPendingViewChange
@@ -1732,9 +1723,9 @@ test('M5-D app: 归档/彻底删除、待确认已处理视图、去重原因只
   tree = appObj.View(baseC(win, { tab: 'pending', snap: rejectedSnap, pendingView: 'rejected' }));
   t = textOf(tree);
   assert.ok(t.includes(tr('pending.processedHint')));
-  assert.ok(t.includes(tr('pending.sensitiveWarn')));
+  assert.ok(t.includes(tr('reason.sensitive_released')), '只读视图把原因写在卡上');
   assert.ok(t.includes(tr('review.rejected')));
-  assert.equal(findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox' && n.props['aria-label'] === tr('act.selectItem', { id: 24 })).length, 0, '只读视图无条目勾选框');
+  assert.equal(findAll(findByClass(tree, 'ds-soul-wcard'), (n) => n.type === 'input' && n.props.type === 'checkbox').length, 0, '只读视图无条目勾选框');
   assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('act.approve')).length, 0);
   assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === tr('act.history')).length, 1, '只读视图仍可点历史');
   // 已批准/已拒绝空态
