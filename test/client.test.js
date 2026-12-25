@@ -387,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 586, 'exact key count after M5-D additions + R1 mode keys + the panel-redesign ui.*/mode.*Short keys');
+  assert.equal(zk.length, 594, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -997,13 +997,15 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   // is gone — those facts live in the settings fold now.
   assert.ok(text.includes(tr('ui.statusOk')));
   assert.equal(text.includes(tr('meta.lastRefresh', { at: DS.util.fmtTime(s.generatedAt) })), false);
-  // mode bar: segmented control, the override entry and the origin line
-  assert.ok(text.includes(tr('mode.work')) && text.includes(tr('mode.role')));
-  assert.ok(text.includes(tr('ui.sessionSwitch')));
+  // view bar: the three view filters (client-side, default 全部), the 修改 shortcut and the
+  // read-only origin line
+  assert.ok(text.includes(tr('view.all')) && text.includes(tr('view.work')) && text.includes(tr('view.role')));
+  assert.ok(text.includes(tr('ui.changeMode')));
   assert.ok(text.includes(tr('ui.source')));
   const segs = findAll(tree, (n) => n.props.role === 'radio');
-  assert.equal(segs.length, 2);
+  assert.equal(segs.length, 3);
   assert.equal(segs.filter((n) => n.props['aria-checked'] === 'true').length, 1);
+  assert.ok(textOf(segs.find((n) => n.props['aria-checked'] === 'true')).includes(tr('view.all')));
   // category strip is a tablist with seven categories
   assert.equal(findByClass(tree, 'ds-soul-cats').length, 1);
   assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
@@ -1918,4 +1920,143 @@ test('app: ModePanel speaks the interface language (names, segmented control, qu
   assert.ok(segLabels.includes(tr('mode.work')) && segLabels.includes(tr('mode.role')) && segLabels.includes(tr('mode.follow')), '三档分段控件');
   const ghost = findAll(tree, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-btn--ghost') !== -1);
   assert.ok(ghost.length >= 3, '会话区用文字按钮');
+});
+
+/* =====================================================================
+ * v3 skin: client-side view filter, default category, and the style law
+ * ===================================================================== */
+
+test('v3: the view bar filters memory rows on the client and reports the choice', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, {
+    items: [mem({ id: 1, content: '工作视图条目', mode: 'work' }), mem({ id: 2, content: '角色视图条目', mode: 'role' })],
+    total: 2
+  });
+
+  const seen = [];
+  const all = textOf(appObj.View(baseC(win, { snap, viewFilter: 'all', onViewChange: (v) => seen.push(v) })));
+  assert.ok(all.includes('工作视图条目') && all.includes('角色视图条目'), '全部 shows both rows');
+
+  const workOnly = textOf(appObj.View(baseC(win, { snap, viewFilter: 'work' })));
+  assert.ok(workOnly.includes('工作视图条目'));
+  assert.equal(workOnly.includes('角色视图条目'), false, '工作 hides role rows');
+
+  const roleOnly = textOf(appObj.View(baseC(win, { snap, viewFilter: 'role' })));
+  assert.ok(roleOnly.includes('角色视图条目'));
+  assert.equal(roleOnly.includes('工作视图条目'), false, '角色 hides work rows');
+
+  // a row without the derived field counts as work, and 全部 never drops it
+  const noMode = snapOf(DS, { items: [mem({ id: 3, content: '无模式字段条目' })], total: 1 });
+  assert.ok(textOf(appObj.View(baseC(win, { snap: noMode, viewFilter: 'work' }))).includes('无模式字段条目'));
+
+  // clicking a segment forwards the value instead of refetching
+  const tree = appObj.View(baseC(win, { snap, viewFilter: 'all', onViewChange: (v) => seen.push(v) }));
+  const radios = findAll(tree, (n) => n.props.role === 'radio');
+  assert.equal(radios.length, 3);
+  radios[2].props.onClick();
+  assert.deepEqual(seen, ['role']);
+  assert.ok(textOf(radios[0]).includes(tr('view.all')));
+});
+
+test('v3: the view filter shows its own empty state when a view has no rows', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { items: [mem({ id: 1, mode: 'work' })], total: 1 });
+  const tree = appObj.View(baseC(win, { snap, viewFilter: 'role' }));
+  assert.ok(textOf(tree).includes(tr('state.emptyView', { view: tr('view.role') })), 'filtered-empty copy, not the generic empty state');
+});
+
+test('v3: the panel starts on the first category that actually has rows', async () => {
+  const { win, DS } = loadBundle();
+  const snap = rawSnapshot({
+    tab: 'profile',
+    stats: { counts: { profile: 0, lore: 2, fact: 3, episode: 0, raw: 0 } },
+    items: []
+  });
+  const seenTabs = [];
+  win.fetch = async (url) => {
+    seenTabs.push(String(url));
+    return { status: 200, ok: true, text: async () => JSON.stringify(snap) };
+  };
+  const rt = statefulPanel(win, DS);
+  await flush();
+  assert.ok(seenTabs[0].includes('tab=profile'), 'the first request still asks for the default tab');
+  assert.ok(seenTabs[seenTabs.length - 1].includes('tab=lore'), 'the jump loads the first non-empty category: ' + seenTabs);
+  const tabs = findAll(rt.tree, (n) => n.props.role === 'tab');
+  const selected = tabs.filter((n) => n.props['aria-selected'] === 'true');
+  assert.equal(selected.length, 1);
+  assert.ok(textOf(selected[0]).includes(DS.i18n.makeTranslator('zh')('tab.lore')), 'jumps to the first non-empty category');
+});
+
+test('v3: every style rule is scoped under the panel root, and the law holds for the tokens too', () => {
+  const win = loadHelpers();
+  const DS = win.__DshSoul;
+  const css = DS.CSS;
+  assert.ok(typeof css === 'string' && css.length > 1000);
+  // strip comments, then every selector list outside @keyframes must be root-prefixed
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = [];
+  let depth = 0;
+  const atStack = []; // {name, depth} — an at-rule block closes only at its own depth
+  let buf = '';
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === '{') {
+      const head = buf.trim();
+      if (head.startsWith('@')) {
+        atStack.push({ name: head.slice(1).split(/[\s({]/)[0], depth: depth + 1 });
+      } else if (!atStack.length || atStack[atStack.length - 1].name !== 'keyframes') {
+        selectors.push(head);
+      }
+      depth++;
+      buf = '';
+    } else if (ch === '}') {
+      if (atStack.length && atStack[atStack.length - 1].depth === depth) atStack.pop();
+      depth--;
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  assert.ok(selectors.length > 60, 'parsed a meaningful number of rules (' + selectors.length + ')');
+  for (const sel of selectors) {
+    for (const part of sel.split(',')) {
+      const s = part.trim();
+      assert.ok(/^\.ds-soul-root(\b|$|\[|:)/.test(s), 'selector is root-scoped: ' + s);
+    }
+  }
+  // the two exemptions are declared in one place each
+  assert.ok(css.includes('@keyframes'), 'keyframes are the only unprefixed selectors (to/from/%)');
+  assert.ok(/@media \(prefers-reduced-motion: reduce\)/.test(css), 'reduced motion stays behind a media query');
+  assert.equal(css.indexOf('.ds-soul-root .ds-soul-cat--attn .ds-soul-cat__n{ color: var(--ds-warning)') !== -1, true, '待确认 count turns amber');
+  assert.ok(/\.ds-soul-root \.ds-soul-cat--on\{ background: var\(--ds-accent-soft\)/.test(css), 'the selected category uses the accent wash');
+  assert.ok(/\.ds-soul-root :focus-visible\{ outline: 2px solid var\(--ds-accent\)/.test(css), 'keyboard focus shows a 2px accent ring');
+  // section cards and row cards share one surface, separated by air only
+  const cardBg = /\.ds-soul-root \.ds-soul-card\{[^}]*background: var\(--ds-bg-2\)/.test(css);
+  const foldBg = /\.ds-soul-root \.ds-soul-fold\{[^}]*background: var\(--ds-bg-2\)/.test(css);
+  assert.ok(cardBg && foldBg, 'cards and folds share the same surface token');
+  assert.ok(/\.ds-soul-root \.ds-soul-folds\{[^}]*gap: 12px/.test(css), 'folds are separated by 12px of air');
+  // component rules never reach for a host alias directly
+  const afterTokens = css.slice(css.indexOf('/* ---------- 2.'));
+  assert.equal(afterTokens.includes('--dsw-alias'), false, 'host aliases appear only in the token block');
+});
+
+test('v3: the skin carries the new copy keys in both languages', () => {
+  const win = loadHelpers();
+  const { MESSAGES } = win.__DshSoul.i18n;
+  const keys = ['ui.headerCount', 'ui.headerCountHint', 'ui.viewGroup', 'view.all', 'view.work', 'view.role', 'ui.changeMode', 'state.emptyView'];
+  for (const k of keys) {
+    assert.ok(MESSAGES.zh[k], 'zh ' + k);
+    assert.ok(MESSAGES.en[k], 'en ' + k);
+  }
+  assert.equal(Object.keys(MESSAGES.zh).length, Object.keys(MESSAGES.en).length);
 });
