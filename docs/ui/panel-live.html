@@ -56,7 +56,15 @@ const snapshot = {
   generatedAt: new Date(now).toISOString(),
   tab: 'profile',
   filters: { query: '', scope: 'all', review: 'approved' },
-  stats: { profile: 2, lore: 1, fact: 8, summary: 0, raw: 24, pending: 1, rejected: 0, archived: 2, stuck: 1, dbBytes: 213504 },
+  // 服务端 /api/dsh-soul/panel 的形状：计数在 stats.counts，另有 pending/blocked/stale/archived。
+  stats: {
+    counts: { profile: 2, lore: 1, fact: 8, episode: 0, raw: 24 },
+    pending: 1, blocked: 0, stale: 1, archived: 2, dbSizeBytes: 213504, dbPath: 'C:/data/soul.db',
+    capture: { provider: 'deepseek', model: 'deepseek-chat', configured: true, reason: '' },
+    jobs24h: { done: 1, failed: 0, dropped: 0, pending: 0, running: 0 },
+    queue: { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 },
+    strictReview: false, rules: ['sensitive_regex', 'injection_guard']
+  },
   tabs: [
     { key: 'profile', count: 2, label: '画像' },
     { key: 'lore', count: 1, label: '世界书' },
