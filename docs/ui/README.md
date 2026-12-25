@@ -81,13 +81,7 @@ node scripts/ui-mock/scan-docs.mjs
 - `shots/mock-v3-states.png`：v3 小样的空态与确认框。
 - `shots/panel-{420,600,720}.png`：早期小样的三个宽度（留作过程对照）。
 - `shots/panel-legacy-720.png`：改版前的交付样子。
-- `shots/panel-live-{420,720}.png`：真实产物在 420 / 720 下的列表页。
-- `shots/panel-live-folds.png`：真实产物折叠区（展开「模式设置」）。
-- `shots/mock4-dialog-new.png`：v4 新建对话框。
-- `shots/mock4-dialog-edit.png`：v4 编辑对话框（用户偏好，含「条目归属」）。
-- `shots/mock4-type-menu.png`：v4 类型下拉展开态（每项一句说明）。
-- `shots/mock4-pending.png`：v4 待确认与已拦截卡片。
-- `shots/mock4-sessions.png`：v4 选择会话。
-- `shots/mock4-diag.png`：v4 诊断信息。
-- `shots/mock4-maint.png`：v4 维护区（含危险操作组）。
-- `shots/mock4-filters.png`：v4 范围多选筛选项（选中的范围取并集）。
+- `shots/panel-v4-{420,720}.png`：真实产物在 420 / 720 下的列表页（卡片动作收口为「编辑详情 / 查看原话 / 历史」）。
+- `shots/panel-v4-open.png`：真实产物展开「导入导出与维护」（导出含敏感勾选、导入备份、过时与衰减、原话维护、危险操作组）。
+- `shots/panel-v4-empty.png`：真实产物空态。
+- v4 的对话框 / 待确认 / 会话 / 诊断小样见 `mock-panel-v4.html`（截图不再单独存：实现完成后的真实产物覆盖了它们）。
