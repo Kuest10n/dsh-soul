@@ -41,7 +41,7 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.equal(r.pages, 0);
   assert.equal(r.pageSize, 50);
   assert.deepEqual(r.tabs.map((t) => t.key), ADMIN_TABS);
-  assert.deepEqual(r.tabs.map((t) => t.label), ['画像', '世界书', '事实', '摘要', '原话', '待确认', '已拦截']);
+  assert.deepEqual(r.tabs.map((t) => t.label), ['协作规范', '用户偏好', '背景资料', '经验教训', '会话摘要', '事实（旧）', '画像（旧）', '摘要（旧）', '原话', '待确认', '已拦截']);
   for (const t of r.tabs) assert.equal(t.count, 0);
   // 类型白名单扩到八个键：四个新键（rule/preference/lesson/summary）从这里开始出现在计数里。
   assert.deepEqual(r.stats.counts, { profile: 0, lore: 0, fact: 0, episode: 0, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
@@ -121,7 +121,7 @@ test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/se
   assert.equal(all.stats.counts.episode, 1);
   assert.equal(all.stats.pending, 1);
   const tabCount = Object.fromEntries(all.tabs.map((t) => [t.key, t.count]));
-  assert.deepEqual(tabCount, { profile: 1, lore: 1, fact: 2, episode: 1, raw: 0, pending: 1, blocked: 0 });
+  assert.deepEqual(tabCount, { rule: 0, preference: 0, lore: 1, lesson: 0, summary: 0, fact: 2, profile: 1, episode: 1, raw: 0, pending: 1, blocked: 0 });
   assert.equal(all.items[0].kind, 'profile');
   assert.equal(all.items[0].review, 'auto');
   assert.equal(all.items[0].origin, 'user');

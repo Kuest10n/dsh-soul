@@ -324,8 +324,8 @@ test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
   const empty = U.normalizeSnapshot(null);
   assert.equal(empty.ok, true);
   assert.equal(empty.items.length, 0);
-  assert.equal(empty.tabs.length, 7);
-  same(empty.tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(empty.tabs.length, 11);
+  same(empty.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked']);
   assert.equal(empty.stats.dbSizeBytes, null);
   assert.equal(empty.stats.capture, null);
   assert.equal(empty.total, 0);
@@ -336,7 +336,9 @@ test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
   assert.equal(s.total, 12);
   assert.equal(s.page, 2);
   assert.equal(s.pages, 4);
-  same(s.tabs.map((t) => t.count), [1, 2, 3, 4, 5, 2, 1]);
+  same(s.tabs.slice(0, 5).map((t) => t.count), [0, 0, 2, 0, 0]);
+  assert.equal(s.tabs.find((t) => t.key === 'fact').count, 3);
+  assert.equal(s.tabs.find((t) => t.key === 'profile').count, 1);
   assert.equal(s.stats.dbSizeBytes, 2048);
   assert.equal(s.stats.capture.provider, 'deepseek');
   assert.equal(s.stats.capture.configured, true);
@@ -387,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 609, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
+  assert.equal(zk.length, 627, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -650,12 +652,12 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   assert.equal(text.includes(tr('lang.switch')), false, 'loading screen has no folds yet');
 
   const tabs = findAll(tree, (n) => n.props.role === 'tab');
-  assert.equal(tabs.length, 7, 'all 7 tabs exist during loading');
-  same(tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
-  same(tabs.map((t) => t.props.className.split(' ')[0]), Array(7).fill('ds-soul-cat'), 'categories are the new strip, not pill tabs');
+  assert.equal(tabs.length, 8, 'five new kinds + raw/pending/blocked during loading; legacy tabs hidden at zero');
+  same(tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked'].filter((k) => k !== 'fact' && k !== 'profile' && k !== 'episode'));
+  same(tabs.map((t) => t.props.className.split(' ')[0]), Array(8).fill('ds-soul-cat'), 'categories are the new strip, not pill tabs');
   assert.equal(tabs.filter((t) => t.props['aria-selected'] === 'true').length, 1);
   assert.equal(tabs[0].props['aria-selected'], 'true');
-  assert.ok(tabs[0].props['aria-label'].includes(tr('tab.profile')));
+  assert.ok(tabs[0].props['aria-label'].includes(tr('tab.rule')));
   // refresh / add buttons are labelled
   const buttons = findAll(tree, (n) => n.type === 'button');
   assert.ok(buttons.some((b) => b.props.title === tr('act.refresh')));
@@ -687,7 +689,7 @@ test('app: Panel picks up language from localStorage and falls back to detectLan
   assert.ok(textOf(tree).includes(trEn('title')));
   assert.ok(findAll(tree, (n) => n.type === 'button' && n.props.title === trEn('act.refresh')).length === 1, 'refresh button keeps its localised title');
   const tabs = findAll(tree, (n) => n.props.role === 'tab');
-  assert.equal(tabs[0].props['aria-label'], trEn('tabs.count', { tab: trEn('tab.profile'), count: 0 }));
+  assert.equal(tabs[0].props['aria-label'], trEn('tabs.count', { tab: trEn('tab.rule'), count: 0 }));
 });
 
 test('app: Panel search submits the typed query and refetches with it (regression: latest.current.queryDraft)', async () => {
@@ -779,7 +781,7 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   // loading
   let tree = appObj.View(baseC(win, { snap: null, loading: true }));
   assert.ok(textOf(tree).includes(tr('state.loading')));
-  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 8);
   assert.equal(findByClass(tree, 'ds-soul-skeleton').length, 1);
 
   // memory tab with pinned + archived cards
@@ -873,7 +875,7 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   // kind filter for pending
   const kindSelect = findAll(emptyTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.kind'));
   assert.equal(kindSelect.length, 1);
-  same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'profile', 'lore', 'fact', 'episode']);
+  same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode']);
   // pending empty while filtered
   const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scopes: ['global'] }));
   assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
@@ -1014,9 +1016,9 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   assert.equal(segs.length, 3);
   assert.equal(segs.filter((n) => n.props['aria-checked'] === 'true').length, 1);
   assert.ok(textOf(segs.find((n) => n.props['aria-checked'] === 'true')).includes(tr('view.all')));
-  // category strip is a tablist with seven categories
+  // category strip is a tablist; legacy categories appear only when they still hold rows
   assert.equal(findByClass(tree, 'ds-soul-cats').length, 1);
-  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, DS.util.visibleTabs(s.tabs).length);
   // stats bar: 10 cells with counts + formatted db size
   const stats = findByClass(tree, 'ds-soul-stat');
   assert.equal(stats.length, 10);
@@ -1273,6 +1275,12 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(findAll(factDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'valid_from + valid_to only');
   assert.ok(textOf(factDlg).includes(tr('form.keysOther')));
   assert.ok(textOf(factDlg).includes(tr('form.edit.note')));
+  // 旧事实：类型是只读文本「事实（旧）」，编辑对话框里没有可改类型的下拉
+  const factKindRow = findByClass(factDlg, 'ds-soul-form__readonly')[0];
+  assert.ok(factKindRow, '旧事实的类型以只读文本展示');
+  assert.ok(textOf(factKindRow).includes(tr('kind.fact')));
+  assert.ok(textOf(factDlg).includes(tr('form.kindLegacyHint')));
+  assert.equal(findAll(factDlg, (n) => n.type === 'option' && n.props.value === 'rule').length, 0, '编辑对话框不提供类型下拉');
 
   // add modal: kind + scope + content + importance + keys (kind-dependent)
   const addForm = { kind: 'lore', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '', data: '' };
@@ -1289,16 +1297,16 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   const addSelects = findAll(addDlg, (n) => n.type === 'select');
   assert.equal(addSelects.length, 2, 'kind + importance');
   const addKinds = findAll(addSelects[0], (n) => n.type === 'option').map((o) => o.props.value);
-  same(addKinds, ['profile', 'lore', 'fact', 'episode']);
+  same(addKinds, ['rule', 'preference', 'lore', 'lesson', 'summary']);
   assert.equal(addSelects[0].props.value, 'lore');
   assert.equal(addSelects[1].props.value, '3');
   assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 4, 'scope, keys, valid_from, valid_to');
   assert.equal(findAll(addDlg, (n) => n.type === 'textarea').length, 2, 'content + data');
-  // profile add shows profile hint + scopeProfileHint
-  const profileTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'profile' }), error: '' } }));
-  assert.ok(textOf(profileTree).includes(tr('form.keysProfileHint')));
-  assert.ok(textOf(profileTree).includes(tr('form.scopeProfileHint')));
-  assert.ok(textOf(profileTree).includes(tr('form.add.profileNote')));
+  // lore add shows the trigger-word field; profile is no longer creatable
+  const loreTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'lore' }), error: '' } }));
+  assert.ok(textOf(loreTree).includes(tr('form.keysLoreHint')));
+  assert.ok(textOf(loreTree).includes(tr('form.add.loreNote')));
+  assert.equal(findAll(loreTree, (n) => n.type === 'option').some((o) => o.props.value === 'profile'), false, '旧画像不再出现在可新建类型里');
   // fact add hides the keys field entirely (the add form only asks for keys on profile/lore)
   const factAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'fact' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'no keys field');
@@ -2001,7 +2009,7 @@ test('v3: the panel starts on the first category that actually has rows', async 
   };
   const rt = statefulPanel(win, DS);
   await flush();
-  assert.ok(seenTabs[0].includes('tab=profile'), 'the first request still asks for the default tab');
+  assert.ok(seenTabs[0].includes('tab=rule'), 'the first request asks for the first new-type category');
   assert.ok(seenTabs[seenTabs.length - 1].includes('tab=lore'), 'the jump loads the first non-empty category: ' + seenTabs);
   const tabs = findAll(rt.tree, (n) => n.props.role === 'tab');
   const selected = tabs.filter((n) => n.props['aria-selected'] === 'true');
@@ -2106,4 +2114,32 @@ test('v3: 视图筛选与排序 —— 中性选中态只给视图筛选，排�
   // 待确认标签不给排序：先来先审是它的语义
   const pendTree = appObj.View(baseC(win, { tab: 'pending', snap: snapOf(DS, { tab: 'pending', items: [] }) }));
   assert.equal(findAll(pendTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.sort')).length, 0);
+});
+
+test('v4: 旧类型分类只在仍有活跃行时出现，标签带（旧）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const counts = (fact) => ({
+    rule: 1, preference: 0, lore: 0, lesson: 0, summary: 0, fact, profile: 0, episode: 0, raw: 0
+  });
+  const stats = (fact) => ({
+    counts: counts(fact), pending: 0, blocked: 0, stale: 0, archived: 0, dbSizeBytes: null, dbPath: null,
+    capture: null, jobs24h: {}, queue: {}, strictReview: false, generatedAt: '2026-12-25T00:00:00.000Z'
+  });
+  const empty = snapOf(DS, { tab: 'rule', stats: stats(0), items: [], total: 0 });
+  let tree = appObj.View(baseC(win, { tab: 'rule', snap: empty }));
+  let keys = findAll(tree, (n) => n.props.role === 'tab').map((t) => t.key);
+  assert.equal(keys.includes('fact'), false, '旧事实计数为 0 时不显示分类');
+  assert.equal(keys[0], 'rule');
+  const withLegacy = snapOf(DS, { tab: 'rule', stats: stats(2), items: [], total: 0 });
+  tree = appObj.View(baseC(win, { tab: 'rule', snap: withLegacy }));
+  keys = findAll(tree, (n) => n.props.role === 'tab').map((t) => t.key);
+  assert.ok(keys.includes('fact'), '旧事实仍有活跃行时显示分类');
+  const factTab = findAll(tree, (n) => n.props.role === 'tab').find((t) => t.key === 'fact');
+  assert.ok(textOf(factTab).includes(tr('tab.fact')));
+  assert.ok(tr('tab.fact').includes('（旧）'), '旧分类标签带（旧）');
 });

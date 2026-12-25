@@ -116,8 +116,8 @@ test('GET /panel：回环请求 200、统一响应头、snapshot 形状；id= �
   assert.equal(body.stats.strictReview, false);
   assert.equal(typeof body.stats.jobs24h, 'object');
   assert.equal(Array.isArray(body.tabs), true);
-  assert.equal(body.tabs.length, 7, 'profile/lore/fact/episode/raw/pending/blocked');
-  assert.deepEqual(body.tabs.map((t) => t.key), ['profile', 'lore', 'fact', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(body.tabs.length, 11, '五个新类型 + fact/profile/episode（旧）+ raw/pending/blocked');
+  assert.deepEqual(body.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked']);
   assert.equal(body.stats.blocked, 1);
   assert.ok(Array.isArray(res.headers['Set-Cookie'] ?? []), '不种 cookie');
 

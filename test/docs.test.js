@@ -23,16 +23,24 @@ test('docs: README 动作映射表覆盖旧面板动作，且不再承诺服务�
   }
 });
 
-test('docs: 客户端类型列表是服务端白名单的子集，新增类型只在服务端先行', () => {
+test('docs: 客户端类型列表等于服务端可新建白名单，且是服务端类型白名单的子集', () => {
   const api = read('lib/client/api.js');
   const admin = read('lib/admin.js');
-  const clientList = /var MEMORY_KINDS = \[([^\]]*)\]/.exec(api)[1].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
-  const serverList = /export const ADMIN_KINDS = Object\.freeze\(\[([^\]]*)\]\)/.exec(admin)[1].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
+  const pick = (src, re) => re.exec(src)[1].match(/'([a-z_]+)'/g).map((x) => x.slice(1, -1));
+  const clientList = pick(api, /var MEMORY_KINDS = \[([^\]]*)\]/);
+  const serverList = pick(admin, /export const ADMIN_KINDS = Object\.freeze\(\[([^\]]*)\]\)/);
+  const creatable = pick(admin, /export const ADMIN_CREATABLE_KINDS = Object\.freeze\(\[([^\]]*)\]\)/);
+  // 客户端只暴露五个新类型；服务端可新建白名单与它一致
+  assert.deepEqual(clientList, ['rule', 'preference', 'lore', 'lesson', 'summary']);
+  assert.deepEqual(creatable, clientList);
   for (const k of clientList) assert.ok(serverList.includes(k), '客户端类型在服务端白名单里：' + k);
-  // 新四类已在服务端白名单，客户端迁移完成前不应出现在客户端列表里
-  for (const k of ['rule', 'preference', 'lesson', 'summary']) {
-    assert.ok(serverList.includes(k), '服务端白名单含 ' + k);
-    assert.ok(!clientList.includes(k), '客户端尚未暴露 ' + k + '（留待类型迁移提交）');
+  // 旧键仍可读（分类栏只在有行时显示），但都不在可新建列表里
+  for (const k of ['fact', 'profile', 'episode']) {
+    assert.ok(serverList.includes(k), '旧键仍可读：' + k);
+    assert.ok(!clientList.includes(k), '旧键不可新建：' + k);
   }
-  assert.ok(!serverList.includes('episode') === false, 'episode 仍在服务端白名单里（迁移前兼容）');
+  // 分类栏 tab = 五新 + 三个旧键 + raw/pending/blocked；旧键由 visibleTabs 按计数隐藏
+  const legacyTabs = pick(api, /var MEMORY_TABS = MEMORY_KINDS\.concat\(\[([^\]]*)\]\)/);
+  assert.deepEqual(legacyTabs, ['fact', 'profile', 'episode']);
+  assert.ok(api.includes('LEGACY_TABS'), '客户端把旧键列进了 LEGACY_TABS');
 });
