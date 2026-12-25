@@ -387,7 +387,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 581, 'exact key count after M5-D additions + R1 mode keys + the panel-redesign ui.*/mode.*Short keys');
+  assert.equal(zk.length, 586, 'exact key count after M5-D additions + R1 mode keys + the panel-redesign ui.*/mode.*Short keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -1894,4 +1894,28 @@ test('M5-D app: snapshot scopes 喂给范围下拉、coexist 共存提示按条�
     if (node.$$vnode && node.props && node.props.children !== undefined) checkKeys(node.props.children, path + '/' + node.type);
   }
   trees.forEach((tr0, i) => checkKeys(tr0, 'tree' + i));
+});
+
+/*
+ * Mode fold after the panel redesign: milestones are gone from the copy, project scopes read as
+ * names, and the three-way choice is a segmented control instead of three bordered buttons.
+ */
+test('app: ModePanel speaks the interface language (names, segmented control, quiet buttons)', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS);
+  s.scopes = ['global', 'project:A'];
+  s.modes = { projects: [{ scope: 'project:A', mode: 'work' }], sessions: [{ sessionId: 'sess-a1b2c3d4', mode: 'role' }] };
+  const tree = appObj.View(baseC(win, { snap: s }));
+  const text = textOf(tree);
+  assert.ok(text.includes(tr('mode.projectName', { name: 'A' })), '项目按名字显示');
+  assert.equal(text.includes('project:A'), false, '界面里不出现内部 scope 串');
+  assert.equal(/[（(]R1[）)]/.test(text), false, '界面里不出现里程碑编号');
+  assert.ok(text.includes(tr('mode.note').replace('work', tr('mode.work'))) || text.includes('全局默认：工作'), '说明里用中文模式名');
+  const segLabels = findAll(tree, (n) => n.props.role === 'radio').map((n) => textOf(n));
+  assert.ok(segLabels.includes(tr('mode.work')) && segLabels.includes(tr('mode.role')) && segLabels.includes(tr('mode.follow')), '三档分段控件');
+  const ghost = findAll(tree, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-btn--ghost') !== -1);
+  assert.ok(ghost.length >= 3, '会话区用文字按钮');
 });
