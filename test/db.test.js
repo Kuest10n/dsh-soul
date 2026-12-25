@@ -17,16 +17,16 @@ function columnsOf(db) {
   return db.prepare('PRAGMA table_info(raw_messages)').all().map((c) => c.name);
 }
 
-test('SCHEMA_VERSION=3 且迁移数组含 v1、v2、v3', () => {
-  assert.equal(SCHEMA_VERSION, 3);
-  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3]);
+test('SCHEMA_VERSION=4 且迁移数组含 v1…v4', () => {
+  assert.equal(SCHEMA_VERSION, 4);
+  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3, 4]);
   for (const m of migrations) assert.equal(typeof m.sql, 'string');
 });
 
-test('新库：顺序执行 v1→v3，user_version=3，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
+test('新库：顺序执行 v1→v4，user_version=4，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
   const db = openDatabase();
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
     const cols = db.prepare('PRAGMA table_info(raw_messages)').all();
     const scopeCol = cols.find((c) => c.name === 'scope');
     assert.ok(scopeCol, 'raw_messages 必须有 scope 列');
@@ -50,7 +50,7 @@ test('新库：顺序执行 v1→v3，user_version=3，raw_messages 含 scope �
   }
 });
 
-test('旧 v1 库升级到 v3：旧行 scope 回填为 global、mode 回填为 work，可被默认 scope 检索/读取，项目 scope 不可见', () => {
+test('旧 v1 库升级到 v4：旧行 scope 回填为 global、mode 回填为 work，可被默认 scope 检索/读取，项目 scope 不可见', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-db-'));
   const path = join(dir, 'old-v1.db');
   try {
@@ -73,7 +73,7 @@ test('旧 v1 库升级到 v3：旧行 scope 回填为 global、mode 回填为 wo
     // 用当前代码打开 → 自动迁移 v1→v2
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
       assert.ok(columnsOf(db).includes('scope'));
       assert.ok(columnsOf(db).includes('mode'));
       const rows = db.prepare('SELECT id, text, scope, mode FROM raw_messages').all();
@@ -105,10 +105,10 @@ test('旧 v1 库升级到 v3：旧行 scope 回填为 global、mode 回填为 wo
       db.close();
     }
 
-    // 再次打开：版本已是 3，迁移幂等（不重复 ALTER）
+    // 再次打开：版本已是 4，迁移幂等（不重复 ALTER）
     const reopened = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 3);
+      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 4);
       assert.equal(reopened.prepare('SELECT count(*) AS n FROM raw_messages').get().n, 2);
     } finally {
       reopened.close();
@@ -129,6 +129,48 @@ test('高于当前版本的数据库拒绝打开（不降级、不破坏）', ()
       future.close();
     }
     assert.throws(() => openDatabase({ path }), /高于当前代码支持/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v4：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个新键、仍拒绝未知键', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-db4-'));
+  const path = join(dir, 'old-v3.db');
+  try {
+    const legacy = new DatabaseSync(path);
+    try {
+      for (const v of [1, 2, 3]) legacy.exec(migrations.find((m) => m.version === v).sql);
+      legacy.prepare('PRAGMA user_version = 3').run();
+      const body = '周末骑行到郊区看油菜花';
+      legacy.prepare(`INSERT INTO memories (kind, scope, content, data, index_body, keys, importance, origin, review, created_at, updated_at)
+        VALUES ('fact', 'global', ?, '{}', ?, '', 3, 'user', 'auto', ?, ?)`)
+        .run(body, tokenize(body).indexBody, NOW, NOW);
+    } finally {
+      legacy.close();
+    }
+
+    const db = openDatabase({ path, clock: () => new Date(NOW) });
+    try {
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 1, '换表后旧行不丢');
+      assert.equal(db.prepare("SELECT kind FROM memories WHERE content LIKE '%油菜花%'").get().kind, 'fact');
+      // FTS 在换表后仍能命中迁移过来的行
+      assert.equal(db.prepare("SELECT count(*) AS n FROM memories_fts WHERE memories_fts MATCH '油菜花'").get().n >= 1, true);
+      // CHECK 扩到新键：四个新键都能落库，未知键仍被数据库拒绝
+      for (const kind of ['rule', 'preference', 'lesson', 'summary']) {
+        db.prepare(`INSERT INTO memories (kind, scope, content, data, index_body, keys, importance, origin, review, created_at, updated_at)
+          VALUES (?, 'global', ?, '{}', '', '', 3, 'user', 'auto', ?, ?)`).run(kind, `新键 ${kind}`, NOW, NOW);
+      }
+      let threw = null;
+      try {
+        db.prepare(`INSERT INTO memories (kind, scope, content, data, index_body, keys, importance, origin, review, created_at, updated_at)
+          VALUES ('bogus', 'global', 'x', '{}', '', '', 3, 'user', 'auto', ?, ?)`).run(NOW, NOW);
+      } catch (error) { threw = error; }
+      assert.ok(threw, '未知 kind 必须被 CHECK 拒绝');
+    } finally {
+      db.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
