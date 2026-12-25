@@ -102,11 +102,17 @@ describe('config', () => {
 
   test('resolveDbPath', () => {
     const fallback = join(homedir(), '.dsh', 'state', 'dsh-soul', 'soul.db');
-    assert.equal(resolveDbPath(loadConfig({})), fallback);
-    assert.equal(resolveDbPath({ dbPath: '   ' }), fallback);
-    assert.equal(resolveDbPath({ dbPath: ' D:\\data\\soul.db ' }), 'D:\\data\\soul.db');
+    assert.equal(resolveDbPath(loadConfig({}), {}), fallback);
+    assert.equal(resolveDbPath({ dbPath: '   ' }, {}), fallback);
+    assert.equal(resolveDbPath({ dbPath: ' D:\\data\\soul.db ' }, { DSH_HOME: 'E:\\dsh-home' }), 'D:\\data\\soul.db');
+    assert.equal(resolveDbPath({}, { DSH_HOME: ' E:\\dsh-home ' }), join('E:\\dsh-home', 'state', 'dsh-soul', 'soul.db'));
+    assert.equal(resolveDbPath({ dbPath: '   ' }, { DSH_HOME: 'E:\\dsh-home' }), join('E:\\dsh-home', 'state', 'dsh-soul', 'soul.db'));
+    assert.equal(resolveDbPath({ dataDir: ' E:\\memory ' }, { DSH_HOME: 'E:\\dsh-home' }), join('E:\\memory', 'soul.db'));
+    assert.equal(resolveDbPath({ dataDir: '   ', dbPath: '' }, { DSH_HOME: '' }), fallback);
     assert.throws(() => resolveDbPath({ dbPath: 5 }), TypeError);
+    assert.throws(() => resolveDbPath({ dataDir: 5 }), TypeError);
     assert.doesNotThrow(() => loadConfig({ dbPath: 'E:\\memory\\soul.db' }));
+    assert.doesNotThrow(() => loadConfig({ dataDir: 'E:\\memory' }));
   });
 });
 
@@ -141,17 +147,19 @@ describe('db', () => {
     assert.doesNotThrow(() => db.close());
   });
 
-  test('内存库建全量表、索引、视图、触发器并到 user_version=2', () => {
+  test('内存库建全量表、索引、视图、触发器并到 user_version=3', () => {
     const db = makeDb();
-    assert.equal(SCHEMA_VERSION, 2);
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 2);
+    assert.equal(SCHEMA_VERSION, 3);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
     const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all().map((r) => r.name));
     for (const n of ['memories', 'raw_messages', 'jobs', 'memory_history', 'meta', 'memories_fts', 'raw_fts', 'visible_memories',
       'idx_profile_unique', 'idx_memories_kind_scope', 'idx_raw_session_msg', 'idx_raw_session_id', 'idx_jobs_range', 'idx_history_memory',
+      'idx_memories_mode', 'idx_raw_mode', 'idx_jobs_mode', 'mode_settings',
       'memories_ai', 'memories_ad', 'memories_au', 'raw_ai', 'raw_ad', 'raw_au']) assert.ok(names.has(n), n);
     const cols = db.prepare('PRAGMA table_info(memories)').all().map((c) => c.name);
-    assert.equal(cols.length, 22);
+    assert.equal(cols.length, 24);
     assert.ok(cols.includes('version') && cols.includes('last_accessed_at'));
+    assert.ok(cols.includes('mode') && cols.includes('norm_content'));
     db.exec("INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')");
     db.exec("INSERT INTO raw_fts(raw_fts) VALUES('integrity-check')");
     db.close();
@@ -263,12 +271,12 @@ describe('db', () => {
       assert.equal(String(db.prepare('PRAGMA journal_mode').get().journal_mode).toLowerCase(), 'wal');
       assert.equal(Number(db.prepare('PRAGMA synchronous').get().synchronous), 2);
       assert.equal(Number(db.prepare('PRAGMA busy_timeout').get().timeout), 5000);
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 2);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
       insertMemory(db, { content: '持久化', index_body: '持久化' });
       db.close();
       db = openDatabase({ path, clock });
       assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 1);
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 2);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
       assert.deepEqual(ftsIds(db, 'memories_fts', '"持久化"'), [1]);
       db.exec('PRAGMA user_version = 99');
       db.close();
