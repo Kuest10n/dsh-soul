@@ -156,6 +156,15 @@ test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/se
   assert.equal(api.snapshot({ tab: 'fact', scope: 'global' }).total, 1);
   assert.equal(api.snapshot({ tab: 'fact', scope: 'project:E:/work/demo' }).total, 1);
   assert.equal(api.snapshot({ tab: 'fact', scope: 'all' }).total, 2);
+  // F1 范围多选：scopes 逗号列表 → SQL IN；与单值 scope 结果一致，非法值仍报错
+  assert.equal(api.snapshot({ tab: 'fact', scopes: 'global,project:E:/work/demo' }).total, 2);
+  assert.deepEqual(api.snapshot({ tab: 'fact', scopes: 'global,project:E:/work/demo' }).filters.scopes, ['global', normalizeScope('project:E:/work/demo')]);
+  assert.equal(api.snapshot({ tab: 'fact', scopes: 'global' }).total, 1);
+  assert.deepEqual(api.snapshot({ tab: 'fact', scopes: 'global' }).filters.scopes, ['global'], 'filters 回显多选');
+  assert.equal(api.snapshot({ tab: 'fact' }).filters.scope, 'all', '不带参数时 scope 回显 all');
+  assert.equal(api.snapshot({ tab: 'fact', scopes: 'nope' }).error, 'invalid');
+  // 待确认用同一套范围条件：全部待确认都落在这两个范围里，结果应等于不带过滤
+  assert.equal(api.snapshot({ tab: 'pending', scopes: 'global,project:E:/work/demo' }).total, api.snapshot({ tab: 'pending' }).total);
 
   // 分页：再加 3 条 fact（global），fact 总数 5 → pageSize=2 → 3 页
   for (const c of ['用户喜欢用 VS Code 写代码', '用户的时区是 Asia/Shanghai', '用户养了一只叫豆豆的猫']) {
