@@ -37,23 +37,23 @@ const iso = (minAgo) => new Date(now - minAgo * 60000).toISOString();
 /* Server row shape (lib/store): content / updated_at / source_session / archived, not camelCase. */
 const items = [
   {
-    id: 101, kind: 'profile', scope: 'global', content: '示例条目：阅读长文时先看结论段，再回头补细节；判断依据不足时先问清楚，再动手。',
+    id: 101, kind: 'rule', scope: 'global', content: '示例条目：阅读长文时先看结论段，再回头补细节；判断依据不足时先问清楚，再动手。',
     importance: 4, source: 'model', review: 'approved', version: 1, pinned: true,
     created_at: iso(26), updated_at: iso(26), source_session: 'sess-a1b2c3d4', archived: false
   },
   {
-    id: 102, kind: 'profile', scope: 'project:A', content: '示例条目：项目约定——周会固定在周二上午；改动超过三个文件时先写一页说明；评审意见以书面记录为准，口头结论当天补记；发布前留 24 小时观察窗口；回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程。',
+    id: 102, kind: 'preference', scope: 'project:A', content: '示例条目：项目约定——周会固定在周二上午；改动超过三个文件时先写一页说明；评审意见以书面记录为准，口头结论当天补记；发布前留 24 小时观察窗口；回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程。',
     importance: 3, source: 'model', review: 'approved', version: 2, pinned: false,
     created_at: iso(1440), updated_at: iso(1440), source_session: 'sess-a1b2c3d4', archived: false
   },
   {
-    id: 103, kind: 'profile', scope: 'global', content: '示例条目：对外发送正式文件前，先把草稿放一天再读一遍。',
+    id: 103, kind: 'lesson', scope: 'global', content: '示例条目：对外发送正式文件前，先把草稿放一天再读一遍。',
     importance: 2, source: 'user', review: 'approved', version: 1, pinned: false,
     created_at: iso(4320), updated_at: iso(4320), source_session: null, archived: false
   },
   // 420px 下这段话会超过三行：用来核对"3 行 + 展开"确实生效（不是按字数猜的）。
   {
-    id: 104, kind: 'profile', scope: 'global', content: '示例条目：这段正文用来核对窄宽度下的截断——周二上午先对齐范围，再决定要不要动手；改动超过三个文件时先写一页说明并留出评审时间；发布前留 24 小时观察窗口，回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程；遇到判断依据不足的情况，先问清楚再往下走。',
+    id: 104, kind: 'summary', scope: 'global', content: '示例条目：这段正文用来核对窄宽度下的截断——周二上午先对齐范围，再决定要不要动手；改动超过三个文件时先写一页说明并留出评审时间；发布前留 24 小时观察窗口，回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程；遇到判断依据不足的情况，先问清楚再往下走。',
     importance: 3, source: 'model', review: 'approved', version: 1, pinned: false,
     created_at: iso(60), updated_at: iso(60), source_session: 'sess-a1b2c3d4', archived: false
   }
@@ -62,22 +62,27 @@ const items = [
 const snapshot = {
   ok: true,
   generatedAt: new Date(now).toISOString(),
-  tab: 'profile',
+  tab: 'rule',
   filters: { query: '', scope: 'all', review: 'approved' },
   // 服务端 /api/dsh-soul/panel 的形状：计数在 stats.counts，另有 pending/blocked/stale/archived。
   stats: {
-    counts: { profile: 2, lore: 1, fact: 8, episode: 0, raw: 24 },
+    counts: { rule: 2, preference: 1, lore: 1, lesson: 1, summary: 1, fact: 0, profile: 0, episode: 0, raw: 24 },
     pending: 1, blocked: 0, stale: 1, archived: 2, dbSizeBytes: 213504, dbPath: 'C:/data/soul.db',
     capture: { provider: 'deepseek', model: 'deepseek-chat', configured: true, reason: '' },
     jobs24h: { done: 1, failed: 0, dropped: 0, pending: 0, running: 0 },
     queue: { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 },
     strictReview: false, rules: ['sensitive_regex', 'injection_guard']
   },
+  // 分类栏顺序 = 服务端 ADMIN_TABS；旧键计数为 0 时客户端会自动隐藏（事实/画像/摘要）。
   tabs: [
-    { key: 'profile', count: 2, label: '画像' },
-    { key: 'lore', count: 1, label: '世界书' },
-    { key: 'fact', count: 8, label: '事实' },
-    { key: 'episode', count: 0, label: '经验教训' },
+    { key: 'rule', count: 2, label: '协作规范' },
+    { key: 'preference', count: 1, label: '用户偏好' },
+    { key: 'lore', count: 1, label: '背景资料' },
+    { key: 'lesson', count: 1, label: '经验教训' },
+    { key: 'summary', count: 1, label: '会话摘要' },
+    { key: 'fact', count: 0, label: '事实（旧）' },
+    { key: 'profile', count: 0, label: '画像（旧）' },
+    { key: 'episode', count: 0, label: '摘要（旧）' },
     { key: 'raw', count: 24, label: '原话' },
     { key: 'pending', count: 1, label: '待确认' },
     { key: 'blocked', count: 0, label: '已拦截' }
