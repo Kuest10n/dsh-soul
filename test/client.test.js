@@ -324,8 +324,8 @@ test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
   const empty = U.normalizeSnapshot(null);
   assert.equal(empty.ok, true);
   assert.equal(empty.items.length, 0);
-  assert.equal(empty.tabs.length, 11);
-  same(empty.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(empty.tabs.length, 10);
+  same(empty.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'raw', 'pending', 'blocked']);
   assert.equal(empty.stats.dbSizeBytes, null);
   assert.equal(empty.stats.capture, null);
   assert.equal(empty.total, 0);
@@ -336,7 +336,7 @@ test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
   assert.equal(s.total, 12);
   assert.equal(s.page, 2);
   assert.equal(s.pages, 4);
-  same(s.tabs.slice(0, 5).map((t) => t.count), [0, 0, 2, 0, 0]);
+  same(s.tabs.slice(0, 5).map((t) => t.count), [0, 0, 2, 0, 4]); // 会话摘要 = summary + 旧 episode
   assert.equal(s.tabs.find((t) => t.key === 'fact').count, 3);
   assert.equal(s.tabs.find((t) => t.key === 'profile').count, 1);
   assert.equal(s.stats.dbSizeBytes, 2048);
@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 650, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
+  assert.equal(zk.length, 652, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -882,7 +882,7 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   // kind filter for pending
   const kindSelect = findAll(emptyTree, (n) => n.type === 'select' && n.props['aria-label'] === tr('filter.kind'));
   assert.equal(kindSelect.length, 1);
-  same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode']);
+  same(findAll(kindSelect[0], (n) => n.type === 'option').map((o) => o.props.value), ['all', 'rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile']);
   // pending empty while filtered
   const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scopes: ['global'] }));
   assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
@@ -1061,11 +1061,12 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   for (const key of ['act.export', 'act.importPick', 'act.importText', 'act.clearRawAll', 'act.clearRawSession', 'act.purgeDeletedRaw', 'act.syncDeletedRaw']) {
     assert.ok(findAll(footer[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'button ' + key + ' exists');
   }
-  // 过时检测/归档挪进「诊断信息」折叠区，不再占用维护区
+  // 过期与衰减回到维护区；诊断区只剩语言切换
   const diag = findByClass(tree, 'ds-soul-diag');
   assert.equal(diag.length, 1);
   for (const key of ['act.markStale', 'act.archiveStale']) {
-    assert.ok(findAll(diag[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'diag button ' + key);
+    assert.ok(findAll(footer[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'decay button ' + key);
+    assert.equal(findAll(diag[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length, 0, 'diag no longer holds ' + key);
   }
   // sensitive export checkbox defaults to unchecked; "clear session" disabled without a session
   const checks = findAll(footer[0], (n) => n.type === 'input' && n.props.type === 'checkbox');
@@ -1952,18 +1953,75 @@ test('app: ModePanel speaks the interface language (names, segmented control, qu
   const { React } = makeFakeReact();
   const appObj = DS.app.create(React, React.createElement);
   const s = snapOf(DS);
-  s.scopes = ['global', 'project:A'];
-  s.modes = { projects: [{ scope: 'project:A', mode: 'work' }], sessions: [{ sessionId: 'sess-a1b2c3d4', mode: 'role' }] };
+  s.scopes = ['global', 'project:E:/deep/demo'];
+  s.modes = { projects: [{ scope: 'project:E:/deep/demo', mode: 'work' }], sessions: [{ sessionId: 'sess-a1b2c3d4', mode: 'role' }] };
   const tree = appObj.View(baseC(win, { snap: s }));
   const text = textOf(tree);
-  assert.ok(text.includes(tr('mode.projectName', { name: 'A' })), '项目按名字显示');
-  assert.equal(text.includes('project:A'), false, '界面里不出现内部 scope 串');
+  const projName = findByClass(tree, 'ds-soul-modes__name')[0];
+  assert.equal(String(textOf(projName)), 'demo', '项目行只显示文件夹名');
+  assert.equal(projName.props.title, 'E:/deep/demo', '全路径进悬停');
+  assert.equal(text.includes('E:/deep'), false, '界面里不出现完整路径');
   assert.equal(/[（(]R1[）)]/.test(text), false, '界面里不出现里程碑编号');
   assert.ok(text.includes(tr('mode.note').replace('work', tr('mode.work'))) || text.includes('全局默认：工作'), '说明里用中文模式名');
   const segLabels = findAll(tree, (n) => n.props.role === 'radio').map((n) => textOf(n));
   assert.ok(segLabels.includes(tr('mode.work')) && segLabels.includes(tr('mode.role')) && segLabels.includes(tr('mode.follow')), '三档分段控件');
-  const ghost = findAll(tree, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-btn--ghost') !== -1);
-  assert.ok(ghost.length >= 3, '会话区用文字按钮');
+  // 会话的三个动作是带框按钮（工作 / 角色 / 清除），不是文字链接
+  const sessionBtns = findAll(tree, (n) => n.type === 'button' && /ds-soul-btn--sm/.test(String(n.props.className)));
+  assert.ok(sessionBtns.length >= 3, '会话区三个带框按钮');
+  assert.ok(sessionBtns.map((n) => textOf(n)).includes(tr('mode.clear')), '有清除按钮');
+});
+
+/* =====================================================================
+ * v6: 会话摘要合并、缺省计数、单选范围
+ * ===================================================================== */
+
+test('v6: 旧「摘要（旧）」分类彻底消失，summary 与 episode 合并成会话摘要', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const s = U.normalizeSnapshot({
+    ok: true, version: 2, tab: 'summary', items: [], total: 0, page: 1, pages: 0,
+    stats: { counts: { rule: 0, preference: 0, lore: 0, lesson: 0, summary: 2, episode: 3, fact: 0, profile: 0, raw: 0 }, pending: 0, blocked: 0, stale: 0, archived: 0 }
+  });
+  same(s.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'raw', 'pending', 'blocked']);
+  assert.equal(s.tabs.find((t) => t.key === 'summary').count, 5, '会话摘要计数 = summary + 旧 episode');
+  assert.equal(s.tabs.filter((t) => t.key === 'episode').length, 0, '不再有独立的摘要（旧）');
+  // 旧快照用 tab=episode 进来也落到 summary
+  assert.equal(U.effectiveTab(s.tabs, 'episode'), 'summary');
+});
+
+test('v6: 缺字段的计数与统计一律按 0 渲染，界面里不出现 undefined / NaN', () => {
+  const win = loadHelpers();
+  const U = win.__DshSoul.util;
+  const s = U.normalizeSnapshot({ ok: true, items: [], total: 0, stats: {}, tabs: [{ key: 'rule', label: '协作规范' }] });
+  loadInto(win, [APP_FILE]);
+  assert.equal(s.tabs[0].count, 0);
+  ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'raw'].forEach((k) => {
+    assert.equal(typeof s.stats.counts[k], 'number', 'count ' + k);
+  });
+  const DS = win.__DshSoul;
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const text = textOf(appObj.View(baseC(win, { snap: s, tab: 'rule' })));
+  assert.equal(/undefined|NaN/.test(text), false, '渲染文本里没有 undefined / NaN');
+});
+
+test('v6: 对话框范围是单选二选一，说明写明一条记忆只有一个范围', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'rule', items: [], total: 0 });
+  snap.scopes = ['global', 'project:E:/demo'];
+  const tree = appObj.View(baseC(win, {
+    snap, tab: 'rule',
+    modal: { type: 'add', error: '', form: { content: 'x', kind: 'rule', scope: 'project:E:/demo', importance: '3', keys: '' } }
+  }));
+  const radios = findAll(tree, (n) => n.props.role === 'radio' && n.props['aria-checked'] === 'true');
+  const scopeRadio = radios.filter((n) => textOf(n) === tr('mode.projectTag') || textOf(n) === tr('mode.personalTag'));
+  assert.equal(scopeRadio.length, 1, '范围同时只有一个选中项');
+  assert.equal(textOf(scopeRadio[0]), tr('mode.projectTag'));
 });
 
 /* =====================================================================
@@ -2187,7 +2245,7 @@ test('v5: 折叠区收纳、更多菜单、原话入口、诊断中文化、范�
   assert.equal(tabs.includes('blocked'), false, '已拦截不占分类栏');
   assert.equal(findByClass(tree, 'ds-soul-more__btn').length, 1);
   const menuItems = findAll(tree, (n) => n.props.role === 'menuitemradio');
-  same(menuItems.map((n) => String(n.key).replace(/^i:/, '')).sort(), ['blocked', 'episode', 'fact', 'profile']);
+  same(menuItems.map((n) => String(n.key).replace(/^i:/, '')).sort(), ['blocked', 'fact', 'profile']);
   const moreHead = findByClass(tree, 'ds-soul-more__head')[0];
   assert.equal(textOf(moreHead), tr('tab.moreGroup'), '「更多」分组标题改成其它类型');
   assert.ok(textOf(menuItems.find((n) => String(n.key).replace(/^i:/, '') === 'fact')).includes(tr('tab.fact')));
@@ -2198,8 +2256,9 @@ test('v5: 折叠区收纳、更多菜单、原话入口、诊断中文化、范�
 
   // 头部「原话」入口：按钮文案是「原话」，当前在 raw 时按下态
   const headerTree = appObj.View(baseC(win, { tab: 'raw', snap: legacySnap }));
-  const rawBtn = findAll(headerTree, (n) => n.type === 'button' && textOf(n) === tr('act.raw'))[0];
+  const rawBtn = findAll(headerTree, (n) => n.type === 'button' && textOf(n).indexOf(tr('act.raw')) === 0)[0];
   assert.ok(rawBtn, '原话入口在头部');
+  assert.ok(textOf(rawBtn).slice(tr('act.raw').length).trim().length > 0, '原话按钮带条数');
   assert.equal(rawBtn.props['aria-pressed'], 'true');
   assert.equal(rawBtn.props['aria-label'], tr('act.raw'), '按钮名不带说明长句');
 
@@ -2209,11 +2268,20 @@ test('v5: 折叠区收纳、更多菜单、原话入口、诊断中文化、范�
     sessions: [{ sessionId: 'sess-abcdef123456', messages: 7, updatedAt: '2026-12-25T07:00:00.000Z' }]
   });
   tree = appObj.View(baseC(win, { tab: 'rule', snap: sessSnap, session: 'sess-abcdef123456' }));
-  const sessSelect = findByClass(tree, 'ds-soul-modes__select');
-  assert.equal(sessSelect.length, 1, '会话下拉存在');
-  const opts = findAll(sessSelect[0], (n) => n.type === 'option').map((o) => o.props.value);
-  assert.ok(opts.includes('sess-abcdef123456'));
+  // 会话是搜索框 + 可点列表：标题、自定义名或完整 ID 都能命中，不再有下拉与手填框
+  const sessSearch = findByClass(tree, 'ds-soul-modes__input');
+  assert.equal(sessSearch.length, 1, '会话搜索框存在');
+  const sessItems = findByClass(tree, 'ds-soul-modes__item');
+  assert.equal(sessItems.length, 1, '一个会话一行');
+  assert.ok(textOf(sessItems[0]).includes('123456'), '会话行显示后缀');
   assert.equal(findAll(tree, (n) => n.props.id === 'ds-soul-mode-session').length, 0, '没有手填 ID 框');
+  assert.equal(findByClass(tree, 'ds-soul-modes__select').length, 0, '没有下拉');
+  // 选中会话后三个带框按钮可用：工作 / 角色 / 清除
+  for (const act of ['mode.work', 'mode.role']) {
+    const b = findAll(tree, (n) => n.type === 'button' && /ds-soul-btn/.test(String(n.props.className)) && textOf(n) === tr(act))[0];
+    assert.ok(b, 'session button ' + act);
+    assert.equal(b.props.disabled, false, act + ' enabled');
+  }
 
   // 诊断信息中文化：键名中文，值含版本与注入状态
   const diagText = textOf(findByClass(tree, 'ds-soul-diag')[0]);
@@ -2287,11 +2355,11 @@ test('v5：设置面板写明视图筛选只影响显示；待确认/已拦截�
   const appObj = DS.app.create(React, React.createElement);
   const snap = snapOf(DS, { tab: 'lesson', items: [] });
 
-  // 设置折叠里必须有「视图筛选」的说明：它不发请求、不改计数
+  // 「视口筛选只影响显示」这类实现用语已从设置里撤掉，维护区要能看到过期与衰减组
   const tree = appObj.View(baseC(win, { tab: 'lesson', snap }));
-  const settings = textOf(findByClass(tree, 'ds-soul-settings')[0]);
-  assert.ok(settings.includes(tr('settings.viewFilterHint')), '设置面板说明视图筛选只影响显示');
-  assert.ok(tr('settings.viewFilterHint').includes('不改变服务端'), '说明里点明不改服务端筛选');
+  const footerText = textOf(findByClass(tree, 'ds-soul-maint')[0]);
+  assert.ok(footerText.includes(tr('footer.decayGroup')), '维护区有过期与衰减组');
+  assert.equal(footerText.includes('只影响列表显示'), false, '维护区不再出现实现用语');
 
   // 终态动作名：待确认=批准/拒绝，已拦截=转为待确认/忽略
   assert.equal(tr('act.approve'), '批准');

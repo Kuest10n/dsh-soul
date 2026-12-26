@@ -35,12 +35,12 @@ test('docs: 客户端类型列表等于服务端可新建白名单，且是服�
   assert.deepEqual(creatable, clientList);
   for (const k of clientList) assert.ok(serverList.includes(k), '客户端类型在服务端白名单里：' + k);
   // 旧键仍可读（分类栏只在有行时显示），但都不在可新建列表里
-  for (const k of ['fact', 'profile', 'episode']) {
+  for (const k of ['fact', 'profile']) {
     assert.ok(serverList.includes(k), '旧键仍可读：' + k);
     assert.ok(!clientList.includes(k), '旧键不可新建：' + k);
   }
   // 分类栏 tab = 五新 + 三个旧键 + raw/pending/blocked；旧键由 visibleTabs 按计数隐藏
   const legacyTabs = pick(api, /var MEMORY_TABS = MEMORY_KINDS\.concat\(\[([^\]]*)\]\)/);
-  assert.deepEqual(legacyTabs, ['fact', 'profile', 'episode']);
+  assert.deepEqual(legacyTabs, ['fact', 'profile']);
   assert.ok(api.includes('LEGACY_TABS'), '客户端把旧键列进了 LEGACY_TABS');
 });

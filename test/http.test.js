@@ -108,7 +108,7 @@ test('GET /panel：回环请求 200、统一响应头、snapshot 形状；id= �
   assert.equal(body.items[0].content, '用户喜欢喝乌龙茶');
   assert.equal(body.total, 1);
   assert.equal(typeof body.stats.counts.fact, 'number');
-  assert.deepEqual(body.stats.counts, { profile: 0, lore: 0, fact: 1, episode: 0, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
+  assert.deepEqual(body.stats.counts, { profile: 0, lore: 0, fact: 1, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
   assert.equal(body.stats.pending, 0);
   assert.equal(typeof body.stats.stale, 'number');
   assert.equal(body.stats.dbSizeBytes, null, ':memory: 库没有文件大小（文件库时是字节数）');
@@ -116,8 +116,8 @@ test('GET /panel：回环请求 200、统一响应头、snapshot 形状；id= �
   assert.equal(body.stats.strictReview, false);
   assert.equal(typeof body.stats.jobs24h, 'object');
   assert.equal(Array.isArray(body.tabs), true);
-  assert.equal(body.tabs.length, 11, '五个新类型 + fact/profile/episode（旧）+ raw/pending/blocked');
-  assert.deepEqual(body.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked']);
+  assert.equal(body.tabs.length, 10, '五个新类型 + fact/profile（旧）+ raw/pending/blocked');
+  assert.deepEqual(body.tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'raw', 'pending', 'blocked']);
   assert.equal(body.stats.blocked, 1);
   assert.ok(Array.isArray(res.headers['Set-Cookie'] ?? []), '不种 cookie');
 
