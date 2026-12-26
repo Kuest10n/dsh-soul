@@ -1,0 +1,492 @@
+<!doctype html>
+<!--
+  灵魂记忆 — 新增记忆对话框（合成数据）。
+  由 scripts/ui-mock/render-legacy.mjs 生成：调用真实的 lib/client/app.js View + 真实的
+  lib/client/styles.js CSS，示例数据渲染；请勿手工编辑，改源码后重新生成。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灵魂记忆 · 改版前（对照）</title>
+<style>
+html,body{margin:0;background:#0B0B0C;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;}
+.legacy-stage{width:720px;margin:24px auto 40px;}
+.legacy-cap{font-size:12px;color:#8A8A8A;margin:0 0 10px;padding:0 2px;}
+.legacy-box{
+  --dsw-alias-bg-layer-1:#1C1C1C;--dsw-alias-bg-layer-2:#242424;
+  --dsw-alias-border-l1:#2E2E2E;--dsw-alias-border-l2:#3A3A3A;
+  --dsw-alias-label-primary:#EDEDED;--dsw-alias-label-secondary:#A3A3A3;--dsw-alias-label-primary-inverted:#0E0E14;
+  --dsw-alias-brand-primary:#8B9CFF;
+  --dsw-alias-state-error-primary:#F87171;--dsw-alias-state-success-primary:#4ADE80;--dsw-alias-state-warn-primary:#FBBF24;
+}
+.legacy-box{background:#141414;border:1px solid #2E2E2E;border-radius:12px;padding:18px 20px;min-height:740px;overflow:hidden;}
+body[data-ds-dark-theme] .legacy-box{background:#141414;}
+/* ---------- 1. semantic tokens ----------
+   Every --ds-* below maps to one host alias (verified in the installed app.asar) and
+   carries a literal fallback for hosts whose theme does not define it. The fallbacks are
+   the host's dark "neutral-bluish" palette. */
+.ds-soul-root{
+  --ds-accent: var(--dsw-alias-state-business-primary, #3B82F6);
+  --ds-bg-1: var(--dsw-alias-bg-layer-1, #232324);
+  --ds-bg-2: var(--dsw-alias-bg-layer-2, #2c2c2e);
+  --ds-bg-3: var(--dsw-alias-bg-layer-3, #353638);
+  --ds-border: var(--dsw-alias-border-l1, rgba(255,255,255,.06));
+  --ds-border-strong: var(--dsw-alias-border-l2, rgba(255,255,255,.12));
+  --ds-text-1: var(--dsw-alias-label-primary, #f9fafb);
+  --ds-text-2: var(--dsw-alias-label-secondary, #cfd3d6);
+  --ds-text-3: var(--dsw-alias-label-caption, #adb2b8);
+  --ds-success: var(--dsw-alias-state-success-primary, #22c55e);
+  --ds-danger: var(--dsw-alias-state-error-primary, #e5484d);
+  --ds-warning: var(--dsw-alias-state-warn-primary, #f59e0b);
+  /* accent as a wash and as text: the fill itself is too dark for small text on bg-1,
+     so labels mix towards white once, here, and every rule just uses --ds-accent-text. */
+  --ds-accent-soft: color-mix(in srgb, var(--ds-accent) 18%, transparent);
+  --ds-accent-text: color-mix(in srgb, var(--ds-accent) 72%, #ffffff);
+  --ds-hover: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.06));
+  --ds-on-accent: var(--dsw-alias-label-primary-inverted, #ffffff);
+  --ds-radius: 12px;
+  --ds-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  container-type: inline-size;
+  container-name: soul;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  background: var(--ds-bg-1);
+  color: var(--ds-text-1);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+/* ---------- 2. control reset ----------
+   The host stylesheet styles bare button/input/h1 elements inside the panel. Reset them
+   here so the component rules below start from the same baseline on every host. */.ds-soul-root, .ds-soul-root *, .ds-soul-root *::before, .ds-soul-root *::after{ box-sizing: border-box; }
+.ds-soul-root h1, .ds-soul-root h2, .ds-soul-root h3, .ds-soul-root h4, .ds-soul-root p, .ds-soul-root ul, .ds-soul-root ol{ margin: 0; padding: 0; font: inherit; font-weight: inherit; }
+.ds-soul-root ul, .ds-soul-root ol{ list-style: none; }
+.ds-soul-root button, .ds-soul-root input, .ds-soul-root select, .ds-soul-root textarea, .ds-soul-root summary{
+  margin: 0; font: inherit; color: inherit; background: none; border: 0; border-radius: 0;
+  box-shadow: none; appearance: none; -webkit-appearance: none;
+}
+.ds-soul-root button{ cursor: pointer; }
+.ds-soul-root button:disabled{ cursor: not-allowed; opacity: .55; }
+.ds-soul-root summary{ cursor: pointer; list-style: none; }
+.ds-soul-root summary::-webkit-details-marker{ display: none; }
+.ds-soul-root :focus-visible{ outline: 2px solid var(--ds-accent); outline-offset: 2px; border-radius: 6px; }
+.ds-soul-root ::selection{ background: var(--ds-accent); color: var(--ds-on-accent); }
+/* ---------- 3. components ---------- */
+.ds-soul-root .ds-soul-shell{ display: flex; flex-direction: column; }
+/* header: title + count + health on the left, a quiet refresh and the primary add on the right */
+.ds-soul-root .ds-soul-header{ display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-header__title{ display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.ds-soul-root .ds-soul-title{ font-size: 17px; font-weight: 600; letter-spacing: -.01em; color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-count{ font-size: 12px; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-header-actions{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.ds-soul-root .ds-soul-statustext{ display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-dot{ width: 7px; height: 7px; border-radius: 50%; background: var(--ds-text-3); flex: 0 0 auto; }
+.ds-soul-root .ds-soul-dot--ok{ background: var(--ds-success); }
+.ds-soul-root .ds-soul-dot--stale{ background: var(--ds-warning); }
+.ds-soul-root .ds-soul-dot--error{ background: var(--ds-danger); }
+.ds-soul-root .ds-soul-dot--loading{ background: var(--ds-text-3); }
+/* buttons: one quiet base, one primary fill, and a few text-level variants */
+.ds-soul-root .ds-soul-btn{
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-bg-2);
+  font-size: 12.5px; color: var(--ds-text-2); white-space: nowrap;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.ds-soul-root .ds-soul-btn:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-btn--primary{ background: var(--ds-accent); border-color: transparent; color: var(--ds-on-accent); font-weight: 500; }
+.ds-soul-root .ds-soul-btn--primary:hover{ background: var(--ds-accent); color: var(--ds-on-accent); filter: brightness(1.06); }
+.ds-soul-root .ds-soul-btn--plain{ background: none; border-color: transparent; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-btn--plain:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-btn--ghost{ background: none; border-color: transparent; color: var(--ds-text-2); height: 26px; padding: 0 6px; }
+.ds-soul-root .ds-soul-btn--ghost:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-btn--sm{ height: 26px; padding: 0 8px; font-size: 12px; }
+.ds-soul-root .ds-soul-btn--danger{ color: var(--ds-text-1); border-color: var(--ds-danger); background: none; }
+.ds-soul-root .ds-soul-btn--danger:hover{ background: var(--ds-bg-3); color: var(--ds-text-1); border-color: var(--ds-danger); }
+.ds-soul-root .ds-soul-btn--danger:disabled{ color: var(--ds-text-3); border-color: var(--ds-border); background: none; }
+.ds-soul-root .ds-soul-btn--danger-solid{ background: var(--ds-danger); border-color: transparent; color: var(--ds-on-accent); }
+.ds-soul-root .ds-soul-btn--outline{ background: none; border-color: var(--ds-border-strong); color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-btn--outline:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-btn--neutral{ background: none; border-color: transparent; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-btn--neutral:hover{ background: var(--ds-hover); color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-iconbtn{ display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid transparent; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-iconbtn:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-icon{ display: block; width: 15px; height: 15px; }
+.ds-soul-root .ds-soul-linkbtn{ font-size: 12px; color: var(--ds-accent); padding: 0 2px; height: 22px; border-radius: 6px; }
+.ds-soul-root .ds-soul-linkbtn:hover{ text-decoration: underline; text-underline-offset: 2px; }
+/* view bar: 全部|工作|角色 on the left (client-side filter), the read-only origin line under it */
+.ds-soul-root .ds-soul-viewbar{ display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 10px; border-bottom: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-viewbar__row{ display: flex; align-items: center; gap: 8px; }
+.ds-soul-root .ds-soul-seg{ display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--ds-bg-2); border: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-seg__item{
+  height: 24px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; font-size: 12.5px;
+  color: var(--ds-text-3); white-space: nowrap; transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.ds-soul-root .ds-soul-seg__item:hover{ color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-seg__item--on{ background: var(--ds-accent); border-color: transparent; color: var(--ds-on-accent); font-weight: 600; }
+/* 视图筛选的选中态走中性：分类栏才是主色填充，两块主色上下相邻会把顶栏压过分类栏。 */
+.ds-soul-root .ds-soul-seg--view .ds-soul-seg__item--on{
+  background: var(--ds-bg-3); border-color: var(--ds-border-strong); color: var(--ds-text-1);
+}
+.ds-soul-root .ds-soul-origin{ display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-origin__strong{ color: var(--ds-text-1); font-weight: 500; }
+.ds-soul-root .ds-soul-origin__scope{ color: var(--ds-text-2); }
+/* category strip: counts next to labels, zero-counts muted, a right-edge fade while overflowing */
+.ds-soul-root .ds-soul-catsbar{ position: relative; padding: 10px 16px; border-bottom: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-cats{ display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-bg-2); }
+.ds-soul-root .ds-soul-cats::-webkit-scrollbar{ display: none; }
+.ds-soul-root .ds-soul-cat{
+  display: inline-flex; flex: 0 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  height: 52px; padding: 0 14px; border: 0; border-radius: 0; background: none;
+  font-size: 13px; color: var(--ds-text-2); white-space: nowrap;
+}
+.ds-soul-root .ds-soul-cat + .ds-soul-cat{ border-left: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-cat:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-cat--on{ background: var(--ds-accent); border-color: transparent; color: var(--ds-on-accent); font-weight: 500; }
+.ds-soul-root .ds-soul-cat--zero{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-cat__n{ font-size: 12px; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-cat--on .ds-soul-cat__n{ color: var(--ds-on-accent); opacity: .85; }
+.ds-soul-root .ds-soul-cat--attn .ds-soul-cat__n{ color: var(--ds-warning); }
+/* While the strip overflows, the right edge is masked so the row fades out instead of
+   being sliced. A mask works on the text itself; a same-colour gradient overlay only
+   painted a patch of the strip's own surface and faded nothing. */
+.ds-soul-root .ds-soul-catsbar--fade{
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+/* filters: search first, then the panel's own dropdowns, count on the right */
+.ds-soul-root .ds-soul-filters{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
+.ds-soul-root .ds-soul-search{ position: relative; flex: 1 1 200px; min-width: 0; }
+.ds-soul-root .ds-soul-input, .ds-soul-root .ds-soul-select, .ds-soul-root .ds-soul-textarea{
+  width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--ds-border); border-radius: 8px;
+  background: var(--ds-bg-3); color: var(--ds-text-1); font-size: 12.5px;
+}
+.ds-soul-root .ds-soul-input::placeholder, .ds-soul-root .ds-soul-textarea::placeholder{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-input:focus, .ds-soul-root .ds-soul-select:focus, .ds-soul-root .ds-soul-textarea:focus{ border-color: var(--ds-accent); outline: none; }
+.ds-soul-root .ds-soul-input--search{ padding-right: 26px; }
+.ds-soul-root .ds-soul-search__clear{ position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 50%; color: var(--ds-text-3); display: grid; place-items: center; font-size: 13px; line-height: 1; }
+.ds-soul-root .ds-soul-search__clear:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+/* 范围多选：summary 长得像下拉，展开后是带复选框的清单。 */
+.ds-soul-root .ds-soul-scope{ position: relative; }
+.ds-soul-root .ds-soul-scope__btn{ display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-bg-2); color: var(--ds-text-1); font: inherit; font-size: var(--ds-fs-md); cursor: pointer; list-style: none; }
+.ds-soul-root .ds-soul-scope__btn::-webkit-details-marker{ display: none; }
+.ds-soul-root .ds-soul-scope__btn:hover{ border-color: var(--ds-border-strong); }
+.ds-soul-root .ds-soul-scope__btn:focus-visible{ outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.ds-soul-root .ds-soul-scope__caret{ color: var(--ds-text-3); font-size: 10px; }
+.ds-soul-root .ds-soul-scope__menu{ position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 190px; max-height: 260px; overflow: auto; padding: 6px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-bg-1); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.ds-soul-root .ds-soul-scope__opt{ display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 8px; border-radius: 6px; color: var(--ds-text-2); font-size: var(--ds-fs-md); cursor: pointer; }
+.ds-soul-root .ds-soul-scope__opt:hover{ background: var(--ds-bg-2); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-scope__opt input{ width: 14px; height: 14px; margin: 0; accent-color: var(--ds-accent); }
+.ds-soul-root .ds-soul-select{ flex: 0 0 auto; width: auto; min-width: 78px; max-width: 180px; padding-right: 26px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ds-text-3) 50%), linear-gradient(135deg, var(--ds-text-3) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+}
+.ds-soul-root .ds-soul-select option{ background: var(--ds-bg-1); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-textarea{ height: auto; min-height: 92px; padding: 8px 10px; line-height: 1.6; resize: vertical; }
+.ds-soul-root .ds-soul-resultline{ display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-pager{ display: inline-flex; align-items: center; gap: 4px; }
+/* list + cards: same surface for row cards and fold sections, separated by 12px of air */
+.ds-soul-root .ds-soul-shell__body{ display: flex; flex-direction: column; }
+.ds-soul-root .ds-soul-list{ display: flex; flex-direction: column; gap: 12px; padding: 0 16px 14px; }
+.ds-soul-root .ds-soul-card{ display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--ds-radius); background: var(--ds-bg-2); }
+.ds-soul-root .ds-soul-card:hover{ border-color: var(--ds-border); }
+.ds-soul-root .ds-soul-card--archived{ opacity: .78; }
+.ds-soul-root .ds-soul-card__top{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ds-soul-root .ds-soul-card__id{ font-size: 12px; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-card__spacer{ flex: 1 1 auto; }
+.ds-soul-root .ds-soul-badge{ font-size: 11.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-badge--scope{ padding: 1px 6px; border: 1px solid var(--ds-border-strong); border-radius: 6px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-badge--warn{ color: var(--ds-warning); }
+.ds-soul-root .ds-soul-badge--danger{ color: var(--ds-danger); }
+.ds-soul-root .ds-soul-badge--success{ color: var(--ds-success); }
+.ds-soul-root .ds-soul-badge--kind{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-badge--muted{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-star{ width: 26px; height: 26px; border-radius: 6px; color: var(--ds-text-3); font-size: 15px; line-height: 1; display: grid; place-items: center; }
+.ds-soul-root .ds-soul-star:hover{ background: var(--ds-hover); color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-star--on{ color: var(--ds-warning); }
+/* 星标可点：清掉浏览器按钮默认样式，只留尺寸与颜色 */
+.ds-soul-root .ds-soul-star--act{ border:0; background:transparent; padding:0; cursor:pointer; font-family:inherit; font-size:15px; }
+.ds-soul-root .ds-soul-card__content{ font-size: 14px; line-height: 22px; color: var(--ds-text-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ds-soul-root .ds-soul-card__content--clamped{ display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ds-soul-root .ds-soul-card__content--raw{ font-size: 12.5px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-expand{ align-self: flex-start; font-size: 12px; color: var(--ds-accent); padding: 0; height: 20px; }
+.ds-soul-root .ds-soul-expand:hover{ text-decoration: underline; text-underline-offset: 2px; }
+.ds-soul-root .ds-soul-card__keys{ display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-soul-root .ds-soul-card__keys .ds-soul-badge{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-meta{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-meta__item{ display: inline-flex; gap: 4px; align-items: baseline; }
+.ds-soul-root .ds-soul-meta__item b{ color: var(--ds-text-2); font-weight: 500; }
+.ds-soul-root .ds-soul-meta__sep{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-mono{ font-family: var(--ds-mono); font-size: 11.5px; }
+.ds-soul-root .ds-soul-card__actions, .ds-soul-root .ds-soul-actions{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ds-soul-root .ds-soul-act{ height: 24px; padding: 0 6px; border-radius: 6px; font-size: 12px; color: var(--ds-accent); }
+.ds-soul-root .ds-soul-act:hover{ background: var(--ds-hover); }
+.ds-soul-root .ds-soul-act--danger{ color: var(--ds-danger); }
+.ds-soul-root .ds-soul-act:disabled{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-reason{ font-size: 12px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-reason--sensitive{ color: var(--ds-danger); }
+/* 待确认 / 已拦截：三行信息的窄卡。时间在左上，状态与原因并列，正文只有一段，动作在最下。 */
+.ds-soul-root .ds-soul-wcard{
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-bg-3);
+}
+.ds-soul-root .ds-soul-wcard + .ds-soul-wcard{ margin-top: 10px; }
+.ds-soul-root .ds-soul-wcard__top{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ds-soul-root .ds-soul-wcard__time{ font-size: 12px; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-wcard__snip{
+  font-size: 13.5px; line-height: 21px; color: var(--ds-text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ds-soul-root .ds-soul-wcard__snip--clamped{ display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ds-soul-root .ds-soul-wcard__acts{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ds-soul-root .ds-soul-stale{ opacity: .92; }
+/* empty + loading states */
+.ds-soul-root .ds-soul-empty{ display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 44px 20px 40px; text-align: center; font-size: 12.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-empty__title{ font-size: 13px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-empty__action{ margin-top: 4px; }
+.ds-soul-root .ds-soul-state{ display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 44px 20px; text-align: center; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-state__title{ font-size: 13px; color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-state__hint{ font-size: 12.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-skeleton{ display: flex; flex-direction: column; gap: 12px; padding: 8px 16px 16px; }
+.ds-soul-root .ds-soul-skeleton__row{ height: 62px; border-radius: var(--ds-radius); background: var(--ds-bg-2); animation: ds-soul-pulse 1.4s ease-in-out infinite; }
+.ds-soul-root .ds-soul-loading-line{ display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ds-text-3); padding: 4px 0 2px; }
+.ds-soul-root .ds-soul-spinner, .ds-soul-root .ds-soul-btn__spinner{ width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--ds-border-strong); border-top-color: var(--ds-accent); animation: ds-soul-spin .8s linear infinite; }
+@keyframes ds-soul-spin{ to{ transform: rotate(360deg); } }
+@keyframes ds-soul-pulse{ 0%, 100%{ opacity: .55; }50%{ opacity: .9; } }
+/* folds: 设置 / 模式设置 / 导入导出与维护 — same surface as row cards */
+.ds-soul-root .ds-soul-folds{ display: flex; flex-direction: column; gap: 12px; padding: 2px 16px 16px; }
+.ds-soul-root .ds-soul-fold{ border-radius: var(--ds-radius); background: var(--ds-bg-2); }
+.ds-soul-root .ds-soul-fold__head{
+  position: relative; display: flex; align-items: center; gap: 8px; padding: 12px 16px 12px 22px;
+  font-size: 13px; font-weight: 400; color: var(--ds-text-2);
+}
+/* 3px 主色竖条标出折叠区标题，和列表里的卡片标题区分开。 */
+.ds-soul-root .ds-soul-fold__head::before{
+  content: ''; position: absolute; left: 12px; top: 50%; width: 3px; height: 14px; margin-top: -7px;
+  border-radius: 2px; background: var(--ds-accent);
+}
+/* 宿主对 summary 也有一层 15px/600/白字设置，插件样式先注入、宿主后到，同特异性下宿主胜出，因此这三项用 !important 压过它。 */
+.ds-soul-root summary.ds-soul-fold__head, .ds-soul-root .ds-soul-fold__head{ font-size: 13px !important; font-weight: 400 !important; color: var(--ds-text-2) !important; }
+.ds-soul-root .ds-soul-fold__head:hover{ color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-fold__head::after{ content: ''; margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid var(--ds-text-3); border-bottom: 1.5px solid var(--ds-text-3); transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s ease; }
+.ds-soul-root .ds-soul-fold[open] > .ds-soul-fold__head::after{ transform: rotate(-135deg) translate(-2px, -2px); }
+.ds-soul-root .ds-soul-fold__body{ padding: 2px 16px 16px; border-top: 1px solid var(--ds-border); margin-top: 0; }
+/* 分类栏一行：条带（可滚动）+ 「更多 ▾」。条带吃掉剩余宽度，更多按钮永远不被挤出去。 */
+.ds-soul-root .ds-soul-catsrow{ position: relative; display: flex; align-items: center; gap: 8px; }
+.ds-soul-root .ds-soul-catsrow .ds-soul-cats{ flex: 1 1 auto; min-width: 0; }
+/* 「更多」不占分类格：它排在条带右侧，条带按剩余宽度等分六个类型页 */
+.ds-soul-root .ds-soul-cat{ flex: 1 1 0; min-width: 0; padding: 5px 4px; font-size: 12px; }
+.ds-soul-root .ds-soul-cat__label{ white-space: nowrap; }
+.ds-soul-root .ds-soul-more{ position: relative; flex: 0 0 auto; }
+.ds-soul-root .ds-soul-more__btn{
+  display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 8px; cursor: pointer;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-bg-2);
+  color: var(--ds-text-2); font-family: inherit; font-size: 12px; white-space: nowrap;
+}
+.ds-soul-root .ds-soul-more__btn:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-more__btn--on{ color: var(--ds-accent); border-color: var(--ds-accent); }
+.ds-soul-root .ds-soul-more__btn:focus-visible{ outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.ds-soul-root .ds-soul-more__caret{ font-size: 10px; line-height: 1; }
+.ds-soul-root .ds-soul-more__badge{ margin-left: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--ds-danger); color: #fff; font-size: 10.5px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-more__menu{
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 196px; padding: 6px;
+  background: var(--ds-bg-2); border: 1px solid var(--ds-border); border-radius: var(--ds-radius);
+  box-shadow: 0 8px 24px rgba(0,0,0,.28);
+}
+.ds-soul-root .ds-soul-more__head{ padding: 4px 8px 6px; color: var(--ds-text-3); font-size: 11px; }
+.ds-soul-root .ds-soul-more__item{
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; cursor: pointer;
+  border: 0; border-radius: 6px; background: transparent; color: var(--ds-text-1); font-family: inherit; font-size: 12px; text-align: left;
+}
+.ds-soul-root .ds-soul-more__item:hover{ background: var(--ds-hover); }
+.ds-soul-root .ds-soul-more__item:focus-visible{ outline: 2px solid var(--ds-accent); outline-offset: -1px; }
+.ds-soul-root .ds-soul-more__item--on{ color: var(--ds-accent); }
+.ds-soul-root .ds-soul-more__n{ margin-left: auto; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+/* 折叠区标题右侧的补充说明（维护区标「含危险操作」） */
+.ds-soul-root .ds-soul-fold__meta{ margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-fold--danger .ds-soul-fold__meta{ color: var(--ds-warning); }
+/* 头部「原话」按钮处于当前页时的状态 */
+.ds-soul-root .ds-soul-btn--on{ background: var(--ds-bg-3); color: var(--ds-text-1); }
+/* 固定星标：悬停用 CSS 提示条说明「固定/取消固定」，不依赖浏览器原生 title */
+.ds-soul-root .ds-soul-star{ position: relative; }
+.ds-soul-root .ds-soul-star--act:hover::after{
+  content: attr(aria-label); position: absolute; right: 0; top: calc(100% + 4px); z-index: 40;
+  padding: 3px 6px; border-radius: 6px; background: var(--ds-bg-3); border: 1px solid var(--ds-border);
+  color: var(--ds-text-1); font-size: 11px; white-space: nowrap; pointer-events: none;
+}
+/* 表单里的范围分段：撑满一行，避免和下拉挤在一起 */
+.ds-soul-root .ds-soul-seg--form{ display: inline-flex; width: auto; max-width: 100%; }
+.ds-soul-root .ds-soul-seg--form .ds-soul-seg__item{ flex: 0 0 auto; min-width: 88px; padding: 0 18px; justify-content: center; }
+.ds-soul-root .ds-soul-diag .ds-soul-kv-grid{ margin-bottom: 10px; }
+
+/* panels inside folds */
+.ds-soul-root .ds-soul-panel__title{ font-size: 12px; font-weight: 600; color: var(--ds-text-3); margin: 14px 0 6px; letter-spacing: .02em; }
+.ds-soul-root .ds-soul-panel__hint{ font-size: 12px; color: var(--ds-text-3); margin: 6px 0; }
+/* 列表上方直接排在面板主体里的提示与批量工具条，和列表内容同一边距 */
+.ds-soul-root .ds-soul-shell__body > .ds-soul-panel__hint{ padding: 0 16px; }
+.ds-soul-root .ds-soul-toolbar{ padding: 0 16px; }
+.ds-soul-root .ds-soul-small{ font-size: 12px; }
+.ds-soul-root .ds-soul-muted{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-kv-grid{ display: grid; gap: 6px; margin: 10px 0; }
+.ds-soul-root .ds-soul-kv{ display: flex; gap: 10px; font-size: 12.5px; }
+.ds-soul-root .ds-soul-kv__k{ flex: 0 0 auto; min-width: 88px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-kv__v{ min-width: 0; color: var(--ds-text-1); overflow-wrap: anywhere; }
+.ds-soul-root .ds-soul-stats{ display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin: 10px 0 12px; }
+.ds-soul-root .ds-soul-stat{ padding: 8px 10px; border-radius: 10px; background: var(--ds-bg-1); }
+.ds-soul-root .ds-soul-stat__value{ font-size: 16px; font-weight: 600; color: var(--ds-text-1); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-stat__label{ font-size: 11.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-stat--accent .ds-soul-stat__value{ color: var(--ds-accent); }
+.ds-soul-root .ds-soul-stat--warn .ds-soul-stat__value{ color: var(--ds-warning); }
+.ds-soul-root .ds-soul-stat--danger .ds-soul-stat__value{ color: var(--ds-danger); }
+/* forms */
+.ds-soul-root .ds-soul-form{ display: flex; flex-direction: column; gap: 2px; }
+.ds-soul-root .ds-soul-form__row{ display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.ds-soul-root .ds-soul-form__field{ display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; flex: 1 1 160px; min-width: 0; }
+.ds-soul-root .ds-soul-form__label{ font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-form__hint{ font-size: 11.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-form__hint--warn{ color: var(--ds-warning); }
+/* 编辑对话框里类型只读展示（旧事实只读类型，见计划书 §3.1.1） */
+.ds-soul-root .ds-soul-form__readonly{ display:block; padding:6px 10px; border-radius:6px; border:1px solid var(--ds-border); background: var(--ds-bg-3); color: var(--ds-text-1); font-size:13px; }
+.ds-soul-root .ds-soul-form__note{ font-size: 12px; color: var(--ds-text-3); margin: 8px 0; }
+.ds-soul-root .ds-soul-form__actions{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.ds-soul-root .ds-soul-form__errorbox{ margin: 8px 0; padding: 8px 10px; border-left: 2px solid var(--ds-danger); border-radius: 6px; background: var(--ds-bg-3); font-size: 12px; color: var(--ds-danger); }
+.ds-soul-root .ds-soul-form__warnbox{ margin: 8px 0; padding: 8px 10px; border-left: 2px solid var(--ds-warning); border-radius: 6px; background: var(--ds-bg-3); font-size: 12px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-form__latest{ margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--ds-bg-1); }
+.ds-soul-root .ds-soul-form__latest__title{ font-size: 12px; color: var(--ds-text-3); margin-bottom: 4px; }
+.ds-soul-root .ds-soul-form__latest__content{ font-size: 13px; color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-check{ display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ds-text-2); margin: 6px 0; }
+.ds-soul-root .ds-soul-check input{ width: 14px; height: 14px; border: 1px solid var(--ds-border-strong); border-radius: 4px; background: var(--ds-bg-3); }
+.ds-soul-root .ds-soul-check input:checked{ background: var(--ds-accent); border-color: transparent; }
+.ds-soul-root .ds-soul-hidden-file{ display: none; }
+.ds-soul-root .ds-soul-import-file, .ds-soul-root .ds-soul-import-text{ width: 100%; }
+/* mode panel rows */
+.ds-soul-root .ds-soul-modes{ display: flex; flex-direction: column; }
+.ds-soul-root .ds-soul-modes__list{ display: flex; flex-direction: column; }
+.ds-soul-root .ds-soul-modes__row{ display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--ds-border); }
+.ds-soul-root .ds-soul-modes__row:last-child{ border-bottom: 0; }
+.ds-soul-root .ds-soul-modes__name{ flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--ds-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-soul-root .ds-soul-modes__input{ flex: 1 1 200px; width: auto; max-width: 280px; }
+/* 会话列表：一行一个可点条目（标题 + 时间 + 当前模式），选中后有描边底 */
+.ds-soul-root .ds-soul-modes__item{ display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--ds-text-1); font-size: 12.5px; text-align: left; cursor: pointer; }
+.ds-soul-root .ds-soul-modes__item:hover{ background: var(--ds-hover); }
+.ds-soul-root .ds-soul-modes__item:focus-visible{ outline: 2px solid var(--ds-accent); outline-offset: 1px; }
+.ds-soul-root .ds-soul-modes__item--on{ background: var(--ds-bg-3); box-shadow: inset 0 0 0 1px var(--ds-border-strong); }
+.ds-soul-root .ds-soul-modes__when{ margin-left: auto; color: var(--ds-text-3); font-size: 11.5px; white-space: nowrap; }
+.ds-soul-root .ds-soul-btn__count{ margin-left: 6px; color: var(--ds-text-3); font-variant-numeric: tabular-nums; }
+.ds-soul-root .ds-soul-rawbar{ padding: 0 0 8px; }
+.ds-soul-root .ds-soul-modebar{ display: flex; flex-direction: column; gap: 8px; }
+.ds-soul-root .ds-soul-modebar__row{ display: flex; align-items: center; gap: 8px; }
+.ds-soul-root .ds-soul-mode-badge{ padding: 1px 6px; border: 1px solid var(--ds-border-strong); border-radius: 6px; font-size: 11.5px; color: var(--ds-text-2); }
+/* banners, warnings, footers */
+.ds-soul-root .ds-soul-warnbox, .ds-soul-root .ds-soul-inline-warn{ font-size: 12px; color: var(--ds-text-2); padding: 8px 10px; margin: 8px 0; border-left: 2px solid var(--ds-warning); border-radius: 6px; background: var(--ds-bg-1); }
+.ds-soul-root .ds-soul-inline-warn{ border-left: 0; padding: 0; background: none; color: var(--ds-warning); }
+.ds-soul-root .ds-soul-shell__banner{ padding: 10px 16px 0; }
+.ds-soul-root .ds-soul-banner{ display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--ds-bg-2); border-left: 2px solid var(--ds-danger); }
+.ds-soul-root .ds-soul-banner__body{ flex: 1 1 auto; min-width: 0; }
+.ds-soul-root .ds-soul-banner__title{ font-size: 12.5px; color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-banner__text{ font-size: 12px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-failure-banner{ display: flex; align-items: center; gap: 8px; margin: 0 16px 10px; padding: 8px 10px; border-radius: 10px; background: var(--ds-bg-2); border-left: 2px solid var(--ds-warning); }
+.ds-soul-root .ds-soul-failure-banner__text{ flex: 1 1 auto; font-size: 12px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-maint{ display: flex; flex-direction: column; gap: 10px; }
+.ds-soul-root .ds-soul-maint__group{ display: flex; flex-direction: column; }
+.ds-soul-root .ds-soul-maint__head{ font-size: 12.5px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-maint__hint{ font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-maint__row{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.ds-soul-root .ds-soul-current{ padding: 8px 10px; border-radius: 10px; background: var(--ds-bg-1); }
+.ds-soul-root .ds-soul-current__title{ font-size: 12px; color: var(--ds-text-3); }
+/* session chips, history, tables */
+.ds-soul-root .ds-soul-sessionbar{ display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.ds-soul-root .ds-soul-session-chip{ display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--ds-border); background: var(--ds-bg-1); font-size: 12px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-session-chip--active{ border-color: var(--ds-accent); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-session-chip__id{ font-family: var(--ds-mono); font-size: 11.5px; }
+.ds-soul-root .ds-soul-session-chip__n{ color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-history{ display: flex; flex-direction: column; gap: 8px; }
+.ds-soul-root .ds-soul-hist{ border: 1px solid var(--ds-border); border-radius: 10px; padding: 10px 12px; }
+.ds-soul-root .ds-soul-hist__head{ display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-hist__op{ color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-hist__meta{ display: flex; gap: 8px; font-size: 11.5px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-hist__content{ font-size: 12.5px; color: var(--ds-text-2); white-space: pre-wrap; }
+.ds-soul-root .ds-soul-hist__content--clamped{ display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ds-soul-root .ds-soul-hist__snapshot{ font-size: 12px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-hist__kv{ display: flex; gap: 8px; font-size: 12px; }
+.ds-soul-root .ds-soul-hist__foot{ display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.ds-soul-root .ds-soul-kv__k, .ds-soul-root .ds-soul-kv__v{ overflow-wrap: anywhere; }
+.ds-soul-root .ds-soul-report-table{ width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ds-soul-root .ds-soul-report-cell{ padding: 4px 0; vertical-align: top; }
+.ds-soul-root .ds-soul-report-cell__label{ width: 120px; color: var(--ds-text-3); }
+.ds-soul-root .ds-soul-report-cell__value{ color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-report-notes{ margin-top: 8px; }
+.ds-soul-root .ds-soul-report-notes__title{ font-size: 12px; color: var(--ds-text-3); margin-bottom: 4px; }
+.ds-soul-root .ds-soul-preview{ font-family: var(--ds-mono); font-size: 11.5px; color: var(--ds-text-2); }
+.ds-soul-root .ds-soul-chips{ display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-soul-root .ds-soul-bulk{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 10px; padding: 8px 12px; border-radius: 10px; background: var(--ds-bg-2); }
+.ds-soul-root .ds-soul-rules{ display: flex; flex-direction: column; gap: 6px; margin: 0 16px 12px; }
+/* modals + toasts */
+.ds-soul-root .ds-soul-backdrop{ position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.55); }
+.ds-soul-root .ds-soul-modal{ width: 100%; max-width: 520px; max-height: 86vh; overflow: auto; padding: 16px; border-radius: var(--ds-radius); border: 1px solid var(--ds-border-strong); background: var(--ds-bg-1); }
+.ds-soul-root .ds-soul-modal--wide{ max-width: 680px; }
+.ds-soul-root .ds-soul-modal__head{ display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.ds-soul-root .ds-soul-modal-title, .ds-soul-root .ds-soul-modal__title{ font-size: 14px; font-weight: 600; color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-modal__note{ font-size: 12px; color: var(--ds-text-3); margin: 6px 0; }
+.ds-soul-root .ds-soul-modal__note--danger{ color: var(--ds-danger); }
+.ds-soul-root .ds-soul-modal__body{ margin: 10px 0; }
+.ds-soul-root .ds-soul-modal__foot{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.ds-soul-root .ds-soul-confirm-check{ display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--ds-text-2); margin: 10px 0; }
+.ds-soul-root .ds-soul-toasts{ position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+.ds-soul-root .ds-soul-toast{ padding: 9px 12px; border-radius: 10px; border: 1px solid var(--ds-border-strong); background: var(--ds-bg-3); color: var(--ds-text-1); font-size: 12.5px; box-shadow: 0 10px 28px rgba(0,0,0,.38); }
+.ds-soul-root .ds-soul-toast-group{ display: flex; align-items: flex-start; gap: 8px; }
+.ds-soul-root .ds-soul-toast-group--error{ border-left: 2px solid var(--ds-danger); }
+.ds-soul-root .ds-soul-toast__action{ flex: none; margin-right: 8px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.ds-soul-root .ds-soul-toast__action:hover{ background: var(--ds-bg-3); }
+.ds-soul-root .ds-soul-toast__text{ flex: 1 1 auto; }
+.ds-soul-root .ds-soul-toast__close{ width: 18px; height: 18px; border-radius: 50%; color: var(--ds-text-3); display: grid; place-items: center; }
+.ds-soul-root .ds-soul-toast__close:hover{ background: var(--ds-hover); color: var(--ds-text-1); }
+.ds-soul-root .ds-soul-sr{ position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* ---------- 4. narrow panel (420px) ---------- */
+@container soul (max-width: 520px){.ds-soul-root .ds-soul-header{ padding: 12px 12px; gap: 8px; }
+.ds-soul-root .ds-soul-title{ font-size: 16px; }
+.ds-soul-root .ds-soul-header .ds-soul-btn--plain{ padding: 0 8px; }
+.ds-soul-root .ds-soul-viewbar{ padding: 10px 12px 8px; }
+.ds-soul-root .ds-soul-catsbar{ padding: 8px 12px; }
+.ds-soul-root .ds-soul-filters{ padding: 8px 12px; gap: 6px; }
+.ds-soul-root .ds-soul-search{ flex: 1 1 100%; }
+.ds-soul-root .ds-soul-select{ max-width: 100%; }
+.ds-soul-root .ds-soul-resultline{ margin-left: 0; }
+.ds-soul-root .ds-soul-list{ padding: 0 12px 12px; gap: 10px; }
+.ds-soul-root .ds-soul-card{ padding: 12px 12px; }
+.ds-soul-root .ds-soul-folds{ padding: 2px 12px 12px; }
+.ds-soul-root .ds-soul-shell__banner{ padding: 8px 12px 0; }
+.ds-soul-root .ds-soul-failure-banner{ margin: 0 12px 8px; }
+.ds-soul-root .ds-soul-bulk{ margin: 0 12px 8px; }
+.ds-soul-root .ds-soul-rules{ margin: 0 12px 10px; }
+.ds-soul-root .ds-soul-skeleton{ padding: 8px 12px 12px; }
+.ds-soul-root .ds-soul-toasts{ right: 8px; bottom: 8px; left: 8px; max-width: none; }
+.ds-soul-root .ds-soul-modal{ padding: 14px 14px 12px; }
+.ds-soul-root .ds-soul-backdrop{ padding: 10px 8px; }
+.ds-soul-root .ds-soul-stats{ grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+}
+/* The reduced-motion block is the one place !important is still needed: it must beat the
+   animation declarations above (same specificity, so a later declaration is not enough
+   because the two shorthand lists differ in matched rules). */
+@media (prefers-reduced-motion: reduce){.ds-soul-root .ds-soul-spinner, .ds-soul-root .ds-soul-btn__spinner, .ds-soul-root .ds-soul-skeleton__row, .ds-soul-root .ds-soul-toast{ animation: none !important; }
+}
+
+</style>
+</head>
+<body data-ds-dark-theme="true">
+<div class="legacy-stage">
+<p class="legacy-cap">新增记忆对话框（真实样式与结构，合成示例数据）</p>
+<div class="legacy-box">
+<div class="ds-soul-root"><div class="ds-soul-shell"><header class="ds-soul-header"><div class="ds-soul-header__title"><h1 class="ds-soul-title">灵魂记忆</h1><span class="ds-soul-count" title="记忆总数：活跃的画像、背景资料、事实与摘要之和" aria-label="11 条记忆">11</span><span class="ds-soul-statustext"><span class="ds-soul-dot ds-soul-dot--ok" role="img" aria-label="已就绪"></span><span class="ds-soul-statustext__label" role="status" aria-live="polite">已就绪</span></span></div><div class="ds-soul-header-actions"><button type="button" class="ds-soul-btn ds-soul-btn--plain" title="查看保存的原话记录（只读）" aria-label="原话" aria-pressed="false">原话<span class="ds-soul-btn__count">0</span></button><button type="button" class="ds-soul-btn ds-soul-btn--plain" title="刷新" aria-label="刷新"><svg class="ds-soul-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" width="16" height="16"><path d="M12 5V2.5L8 6l4 3.5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z" fill="currentColor"></path></svg>刷新</button><button type="button" class="ds-soul-btn ds-soul-btn--primary" title="新增记忆" aria-label="新增记忆"><svg class="ds-soul-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" width="16" height="16"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" fill="currentColor"></path></svg>新增记忆</button></div></header><div class="ds-soul-viewbar"><div class="ds-soul-viewbar__row"><div class="ds-soul-seg ds-soul-seg--view" role="radiogroup" aria-label="视图筛选"><button type="button" role="radio" aria-checked="true" class="ds-soul-seg__item ds-soul-seg__item--on">全部</button><button type="button" role="radio" aria-checked="false" class="ds-soul-seg__item">工作</button><button type="button" role="radio" aria-checked="false" class="ds-soul-seg__item">角色</button></div><span class="ds-soul-card__spacer"></span><button type="button" class="ds-soul-btn ds-soul-btn--sm" title="给单个会话临时指定模式；不改动项目默认值。" aria-label="模式">模式</button></div><p class="ds-soul-origin">当前生效来源：<b class="ds-soul-origin__strong">工作</b> · <span class="ds-soul-origin__scope">来自全局默认</span></p></div><div class="ds-soul-catsbar"><div class="ds-soul-catsrow"><nav class="ds-soul-cats" role="tablist" aria-label="记忆分类" data-overflow="0" data-at-end="0"><button type="button" role="tab" aria-selected="false" title="协作规范：0 条" aria-label="协作规范：0 条" class="ds-soul-cat ds-soul-cat--zero"><span class="ds-soul-cat__label">协作规范</span><span class="ds-soul-cat__n">0</span></button><button type="button" role="tab" aria-selected="false" title="用户偏好：0 条" aria-label="用户偏好：0 条" class="ds-soul-cat ds-soul-cat--zero"><span class="ds-soul-cat__label">用户偏好</span><span class="ds-soul-cat__n">0</span></button><button type="button" role="tab" aria-selected="false" title="背景资料：1 条" aria-label="背景资料：1 条" class="ds-soul-cat"><span class="ds-soul-cat__label">背景资料</span><span class="ds-soul-cat__n">1</span></button><button type="button" role="tab" aria-selected="false" title="经验教训：0 条" aria-label="经验教训：0 条" class="ds-soul-cat ds-soul-cat--zero"><span class="ds-soul-cat__label">经验教训</span><span class="ds-soul-cat__n">0</span></button><button type="button" role="tab" aria-selected="false" title="会话摘要：0 条" aria-label="会话摘要：0 条" class="ds-soul-cat ds-soul-cat--zero"><span class="ds-soul-cat__label">会话摘要</span><span class="ds-soul-cat__n">0</span></button><button type="button" role="tab" aria-selected="false" title="待确认：1 条" aria-label="待确认：1 条" class="ds-soul-cat ds-soul-cat--attn"><span class="ds-soul-cat__label">待确认</span><span class="ds-soul-cat__n">1</span></button><button type="button" role="tab" aria-selected="true" title="事实（旧）：8 条" aria-label="事实（旧）：8 条" class="ds-soul-cat ds-soul-cat--on"><span class="ds-soul-cat__label">事实（旧）</span><span class="ds-soul-cat__n">8</span></button></nav><div class="ds-soul-more"><button type="button" class="ds-soul-more__btn ds-soul-more__btn--on" aria-haspopup="menu" aria-expanded="false" title="更多类型" aria-label="更多类型">更多<span class="ds-soul-more__caret" aria-hidden="true">▾</span></button></div></div></div></div><div class="ds-soul-shell__body"><div class="ds-soul-filters"><form class="ds-soul-search"><input type="search" class="ds-soul-input ds-soul-input--search" value="" placeholder="搜索内容或关键词…" aria-label="搜索记忆" title="搜索记忆内容；按 Esc 清空"></form><details class="ds-soul-scope"><summary class="ds-soul-scope__btn" aria-label="范围" title="范围"><span>全部范围</span><span class="ds-soul-scope__caret" aria-hidden="true">▾</span></summary><div class="ds-soul-scope__menu"><label class="ds-soul-scope__opt"><input type="checkbox" checked><span>全局</span></label><label class="ds-soul-scope__opt"><input type="checkbox" checked><span>项目 · project-A</span></label></div></details><select class="ds-soul-select" value="active" aria-label="状态" title="状态"><option value="active">活跃</option><option value="archived">已归档</option><option value="stale">疑似过时</option><option value="all">全部状态</option></select><select class="ds-soul-select" value="updated" aria-label="排序" title="排序"><option value="updated">最近更新</option><option value="created">最近创建</option><option value="importance">重要度</option></select><div class="ds-soul-resultline"><span>共 8 条</span></div></div><div class="ds-soul-list"><article class="ds-soul-card"><div class="ds-soul-card__top"><span class="ds-soul-card__id">#101</span><span class="ds-soul-badge ds-soul-badge--scope">全局</span><span class="ds-soul-card__spacer"></span><span class="ds-soul-star ds-soul-star--on" aria-label="取消固定 #101" title="取消固定" aria-pressed="true">★</span></div><p data-mem-id="101" class="ds-soul-card__content">示例条目：阅读长文时先看结论段，再回头补细节；判断依据不足时先问清楚，再动手。</p><div class="ds-soul-meta"><span class="ds-soul-meta__item" title="2026-12-25 19:40">昨天 19:40</span><span class="ds-soul-meta__sep" aria-hidden="true">·</span><span class="ds-soul-meta__item">4 / 5</span></div><div class="ds-soul-card__actions ds-soul-actions"><button type="button" class="ds-soul-act ds-soul-act--edit" title="编辑" aria-label="编辑 #101">编辑</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="查看原话" aria-label="查看原话 #101">查看原话</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="归档" aria-label="归档 #101">归档</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="历史" aria-label="历史 #101">历史</button></div></article><article class="ds-soul-card"><div class="ds-soul-card__top"><span class="ds-soul-card__id">#102</span><span class="ds-soul-badge ds-soul-badge--scope">项目 · project-A</span><span class="ds-soul-card__spacer"></span><span class="ds-soul-star" aria-label="固定 #102" title="固定" aria-pressed="false">☆</span></div><p data-mem-id="102" class="ds-soul-card__content">示例条目：项目约定——周会固定在周二上午；改动超过三个文件时先写一页说明；评审意见以书面记录为准，口头结论当天补记；发布前留 24 小时观察窗口；回滚脚本与发布脚本同时提交；变更说明只写改了什么，不写过程。</p><div class="ds-soul-meta"><span class="ds-soul-meta__item" title="2026-12-25 19:40">昨天 19:40</span><span class="ds-soul-meta__sep" aria-hidden="true">·</span><span class="ds-soul-meta__item">4 / 5</span></div><div class="ds-soul-card__actions ds-soul-actions"><button type="button" class="ds-soul-act ds-soul-act--edit" title="编辑" aria-label="编辑 #102">编辑</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="查看原话" aria-label="查看原话 #102">查看原话</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="归档" aria-label="归档 #102">归档</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="历史" aria-label="历史 #102">历史</button></div></article><article class="ds-soul-card"><div class="ds-soul-card__top"><span class="ds-soul-card__id">#103</span><span class="ds-soul-badge ds-soul-badge--scope">全局</span><span class="ds-soul-card__spacer"></span><span class="ds-soul-star" aria-label="固定 #103" title="固定" aria-pressed="false">☆</span></div><p data-mem-id="103" class="ds-soul-card__content">示例条目：对外发送正式文件前，先把草稿放一天再读一遍。</p><div class="ds-soul-meta"><span class="ds-soul-meta__item" title="2026-12-22 19:40">4 天前</span><span class="ds-soul-meta__sep" aria-hidden="true">·</span><span class="ds-soul-meta__item">4 / 5</span></div><div class="ds-soul-card__actions ds-soul-actions"><button type="button" class="ds-soul-act ds-soul-act--edit" title="编辑" aria-label="编辑 #103">编辑</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="查看原话" aria-label="查看原话 #103">查看原话</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="归档" aria-label="归档 #103">归档</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="历史" aria-label="历史 #103">历史</button></div></article><article class="ds-soul-card"><div class="ds-soul-card__top"><span class="ds-soul-card__id">#104</span><span class="ds-soul-badge ds-soul-badge--scope">项目 · project-A</span><span class="ds-soul-card__spacer"></span><span class="ds-soul-star" aria-label="固定 #104" title="固定" aria-pressed="false">☆</span></div><p data-mem-id="104" class="ds-soul-card__content">示例条目：清单只用一层，不再分子项。</p><div class="ds-soul-meta"><span class="ds-soul-meta__item" title="2026-12-22 19:40">4 天前</span><span class="ds-soul-meta__sep" aria-hidden="true">·</span><span class="ds-soul-meta__item">4 / 5</span></div><div class="ds-soul-card__actions ds-soul-actions"><button type="button" class="ds-soul-act ds-soul-act--edit" title="编辑" aria-label="编辑 #104">编辑</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="归档" aria-label="归档 #104">归档</button><button type="button" class="ds-soul-act ds-soul-act--edit" title="历史" aria-label="历史 #104">历史</button></div></article></div></div><div class="ds-soul-folds"><details class="ds-soul-fold"><summary class="ds-soul-fold__head" aria-controls="ds-soul-fold-session"><span class="ds-soul-fold__title" style="font-size:13px;font-weight:400px;color:var(--ds-text-2)">选择会话</span></summary><div class="ds-soul-fold__body" id="ds-soul-fold-session"><div class="ds-soul-modes"><p class="ds-soul-panel__hint ds-soul-small">工作模式与角色模式的数据互相隔离；优先级：会话级临时切换 &gt; 项目设置 &gt; 全局默认：工作。管理页列表不受模式过滤。</p><h3 class="ds-soul-panel__title">项目模式</h3><div class="ds-soul-modes__list"><div class="ds-soul-modes__row"><span class="ds-soul-modes__name" title="project-A">project-A</span><div class="ds-soul-seg" role="radiogroup" aria-label="project-A"><button type="button" role="radio" aria-checked="false" class="ds-soul-seg__item">工作</button><button type="button" role="radio" aria-checked="false" class="ds-soul-seg__item">角色</button><button type="button" role="radio" aria-checked="true" class="ds-soul-seg__item ds-soul-seg__item--on" disabled>跟随全局</button></div></div></div><h3 class="ds-soul-panel__title">会话临时切换</h3><input class="ds-soul-input ds-soul-modes__input" type="search" value="" placeholder="搜索会话标题或时间" aria-label="搜索会话标题或时间"><div class="ds-soul-modes__row"><span class="ds-soul-modes__name">暂无可选会话</span><button type="button" class="ds-soul-btn ds-soul-btn--sm" disabled>工作</button><button type="button" class="ds-soul-btn ds-soul-btn--sm" disabled>角色</button><button type="button" class="ds-soul-btn ds-soul-btn--sm" disabled>清除</button></div><div class="ds-soul-modes__list"><button type="button" role="radio" aria-checked="false" class="ds-soul-modes__item" title="sess-a1b2c3"><span class="ds-soul-modes__name">…a1b2c3</span><span class="ds-soul-modes__when"></span><span class="ds-soul-mode-badge">角色</span></button></div></div></div></details><details class="ds-soul-fold ds-soul-fold--danger"><summary class="ds-soul-fold__head" aria-controls="ds-soul-fold-maint"><span class="ds-soul-fold__title" style="font-size:13px;font-weight:400px;color:var(--ds-text-2)">维护</span><span class="ds-soul-fold__meta">含危险操作</span></summary><div class="ds-soul-fold__body" id="ds-soul-fold-maint"><div class="ds-soul-maint"><div class="ds-soul-maint__group"><div class="ds-soul-maint__head">备份</div><p class="ds-soul-maint__hint">导入的条目一律进入「待确认」。</p><div class="ds-soul-maint__row"><label class="ds-soul-check"><input type="checkbox"><span>包含敏感原文（不脱敏）</span></label><button type="button" class="ds-soul-btn ds-soul-btn--primary" title="导出" aria-label="导出">导出</button><input id="ds-soul-import-file" class="ds-soul-hidden-file" type="file" accept=".json,application/json" tabIndex="-1" aria-hidden="true"><button type="button" class="ds-soul-btn" title="选择文件" aria-label="选择文件">选择文件</button><button type="button" class="ds-soul-btn" title="导入文本" aria-label="导入文本">导入文本</button></div><p class="ds-soul-maint__hint ds-soul-small"><div class="ds-soul-form__field"><label for="ds-soul-import-text" class="ds-soul-form__label">导入备份</label><textarea id="ds-soul-import-text" class="ds-soul-textarea" rows="4" value="" aria-label="导入备份"></textarea></div></p></div><div class="ds-soul-maint__group"><div class="ds-soul-maint__head">过期与衰减</div><p class="ds-soul-maint__hint">按衰减规则标记疑似过时；归档只处理未固定的条目，已固定的保留。</p><div class="ds-soul-maint__row"><button type="button" class="ds-soul-btn" title="重新检测过时" aria-label="重新检测过时">重新检测过时</button><button type="button" class="ds-soul-btn" title="归档全部疑似过时" aria-label="归档全部疑似过时">归档全部疑似过时</button></div></div><div class="ds-soul-maint__group"><div class="ds-soul-maint__head">原话</div><div class="ds-soul-maint__row"><button type="button" class="ds-soul-btn" title="同步删除" aria-label="同步删除">同步删除</button></div><p class="ds-soul-maint__hint ds-soul-small">「同步删除」会清掉宿主里已不存在的会话的原话；宿主没有提供会话列表时会提示无法同步。</p></div><div class="ds-soul-maint__group"><div class="ds-soul-maint__head">危险操作</div><p class="ds-soul-maint__hint">下面这些操作不可撤销，执行前会再确认一次。</p><div class="ds-soul-maint__row"><button type="button" class="ds-soul-btn ds-soul-btn--danger" title="清空原话档案" aria-label="清空原话档案">清空原话档案</button><button type="button" class="ds-soul-btn ds-soul-btn--danger" disabled title="清空当前会话原话" aria-label="清空当前会话原话">清空当前会话原话</button><button type="button" class="ds-soul-btn ds-soul-btn--danger" title="彻底删除已清空原话" aria-label="彻底删除已清空原话">彻底删除已清空原话</button></div></div></div></div></details><details class="ds-soul-fold"><summary class="ds-soul-fold__head" aria-controls="ds-soul-fold-diag"><span class="ds-soul-fold__title" style="font-size:13px;font-weight:400px;color:var(--ds-text-2)">诊断信息</span></summary><div class="ds-soul-fold__body" id="ds-soul-fold-diag"><div class="ds-soul-diag"><div class="ds-soul-stats"><div class="ds-soul-stat"><div class="ds-soul-stat__value">0</div><div class="ds-soul-stat__label">协作规范</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">0</div><div class="ds-soul-stat__label">用户偏好</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">1</div><div class="ds-soul-stat__label">背景资料</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">0</div><div class="ds-soul-stat__label">经验教训</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">0</div><div class="ds-soul-stat__label">会话摘要</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">8</div><div class="ds-soul-stat__label">事实（旧）</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">24</div><div class="ds-soul-stat__label">原话</div></div><div class="ds-soul-stat ds-soul-stat--accent"><div class="ds-soul-stat__value">1</div><div class="ds-soul-stat__label">待确认</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">0</div><div class="ds-soul-stat__label">已拦截</div></div><div class="ds-soul-stat"><div class="ds-soul-stat__value">208.5 KB</div><div class="ds-soul-stat__label">数据库体积</div></div></div><div class="ds-soul-kv-grid"><div class="ds-soul-kv"><span class="ds-soul-kv__k">严格审核</span><span class="ds-soul-kv__v">关闭</span></div><div class="ds-soul-kv"><span class="ds-soul-kv__k">自动刷新</span><span class="ds-soul-kv__v">每 12 秒；页面不可见、正在操作或弹窗打开时暂停</span></div><div class="ds-soul-kv"><span class="ds-soul-kv__k">数据库体积</span><span class="ds-soul-kv__v">208.5 KB</span></div><div class="ds-soul-kv"><span class="ds-soul-kv__k">数据生成时间</span><span class="ds-soul-kv__v">2026-12-25 19:40</span></div><div class="ds-soul-kv"><span class="ds-soul-kv__k">界面语言</span><span class="ds-soul-kv__v">中文</span></div><div class="ds-soul-kv"><span class="ds-soul-kv__k">打开配置文件</span><span class="ds-soul-kv__v ds-soul-mono" title="~/.dsh/profiles/desktop/cordis.patch.yml">~/.dsh/profiles/desktop/cordis.patch.yml</span><button type="button" class="ds-soul-btn ds-soul-btn--sm ds-soul-btn--ghost" title="复制路径" aria-label="复制路径">复制路径</button></div></div><div class="ds-soul-maint__row"><button type="button" class="ds-soul-btn ds-soul-btn--sm ds-soul-btn--ghost" title="Switch language to English" aria-label="Switch language to English">English</button></div></div></div></details></div><div><div class="ds-soul-backdrop"><div tabIndex="-1" class="ds-soul-modal ds-soul-modal--wide" role="dialog" aria-modal="true" aria-label="新增记忆" aria-labelledby="ds-soul-modal-title"><div class="ds-soul-modal__head"><h2 id="ds-soul-modal-title" class="ds-soul-modal__title">新增记忆</h2><button type="button" class="ds-soul-btn ds-soul-btn--ghost ds-soul-btn--sm" aria-label="关闭" title="关闭">关闭</button></div><div class="ds-soul-modal__body"><div class="ds-soul-form"><div class="ds-soul-form__row"><label class="ds-soul-form__field"><span class="ds-soul-form__label">类型</span><select class="ds-soul-select" value="lore"><option value="rule">协作规范</option><option value="preference">用户偏好</option><option value="lore">背景资料</option><option value="lesson">经验教训</option><option value="summary">会话摘要</option></select></label><label class="ds-soul-form__field"><span class="ds-soul-form__label">重要度（1–5）</span><select class="ds-soul-select" value="3"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label></div><div class="ds-soul-form__field"><span class="ds-soul-form__label">范围</span><div class="ds-soul-seg ds-soul-seg--form" role="radiogroup" aria-label="范围"><button type="button" role="radio" aria-checked="false" class="ds-soul-seg__item">项目</button><button type="button" role="radio" aria-checked="true" class="ds-soul-seg__item ds-soul-seg__item--on">全局</button></div><p class="ds-soul-form__hint ds-soul-form__hint--warn">自动提炼的内容只保存在项目范围内；手写内容中只有协作规范可以设为全局。</p></div><label class="ds-soul-form__field"><span class="ds-soul-form__label">内容</span><textarea class="ds-soul-textarea" rows="7" value="示例条目：项目例会固定在周二上午。" data-autofocus="1" placeholder="写下需要长期记住的内容…"></textarea></label><label class="ds-soul-form__field"><span class="ds-soul-form__label">触发词（逗号分隔）</span><input type="text" class="ds-soul-input" value="例会,周会"><p class="ds-soul-form__hint">背景资料必须有至少一个触发词，多个用逗号分隔。</p></label><details class="ds-soul-fold"><summary class="ds-soul-fold__head" aria-controls="ds-soul-add-advanced"><span class="ds-soul-fold__title" style="font-size:13px;font-weight:400px;color:var(--ds-text-2)">高级选项</span></summary><div class="ds-soul-fold__body" id="ds-soul-add-advanced"><label class="ds-soul-check"><input type="checkbox"><span>固定</span></label><div class="ds-soul-form__row"><label class="ds-soul-form__field"><span class="ds-soul-form__label">生效时间 valid_from</span><input type="text" class="ds-soul-input" value=""></label><label class="ds-soul-form__field"><span class="ds-soul-form__label">失效时间 valid_to</span><input type="text" class="ds-soul-input" value=""></label></div><label class="ds-soul-form__field"><span class="ds-soul-form__label">附加数据 data（JSON）</span><textarea class="ds-soul-textarea" rows="4" value="" placeholder=""></textarea></label></div></details><p class="ds-soul-form__note">内容重复或命中敏感规则时，会先进入待确认。</p></div></div><div class="ds-soul-modal__foot"><button type="button" class="ds-soul-btn">取消</button><button type="button" class="ds-soul-btn ds-soul-btn--primary" disabled aria-label="保存">保存</button></div></div></div></div><div><div class="ds-soul-toasts"><div class="ds-soul-toast-group ds-soul-toast-group--error" role="alert" aria-live="assertive"></div><div class="ds-soul-toast-group" role="status" aria-live="polite"></div></div></div></div>
+</div>
+</div>
+</body>
+</html>

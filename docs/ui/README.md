@@ -101,3 +101,5 @@ node scripts/ui-mock/scan-docs.mjs
 - `shots/panel-folds.png`：折叠区——「设置 / 模式设置 / 维护（含危险操作）」三段，标题左侧 3px 主色竖条。
 
 界面里没有对应动作的按钮一律不画：旧面板的「清空所有记忆」「重建索引」在服务端没有动作，所以这三张图里也看不到。待确认 / 已拦截两个视图的观感以真机核对为准（它们要真实数据才有意义，不入库）。
+
+- `shot-add-dialog.png`：新增记忆对话框（`shot-add-dialog.html`，用 `scripts/ui-mock/render-preview.mjs` 同款做法渲染真实的 `lib/client/app.js` View + `lib/client/styles.js`，合成数据）——类型下拉只有五类（rule / preference / lore / lesson / summary），没有 fact / profile；类型不是协作规范且范围为全局时，保存按钮禁用、范围提示换成警示色文案「自动提炼的内容只保存在项目范围内；手写内容中只有协作规范可以设为全局。」
