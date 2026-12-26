@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 652, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
+  assert.equal(zk.length, 658, 'exact key count: … + v6 config-path/scope-label keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -1041,12 +1041,14 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   assert.equal(folds.filter((f) => f.props.open === true).length, 0, 'folds start closed');
   assert.ok(text.includes(tr('lang.switch')), 'language toggle moved into the settings fold');
   // read-only settings block with note; no invented settings-save button
-  const settings = findByClass(tree, 'ds-soul-settings');
-  assert.equal(settings.length, 1);
-  assert.ok(text.includes(tr('settings.note')));
-  assert.ok(text.includes('C:/data/soul.db'));
+  // v6：诊断区只剩六行（严格审核 / 刷新频率 / 数据库体积 / 最近刷新 / 语言切换 / 打开配置文件）
+  const diagGrid = findByClass(tree, 'ds-soul-kv-grid').filter((g) => g.props.className === 'ds-soul-kv-grid');
+  const kvRows = findByClass(tree, 'ds-soul-kv');
+  assert.ok(kvRows.length >= 6, '诊断六行齐全');
   assert.ok(text.includes(tr('settings.autoValue')));
-  assert.ok(text.includes(tr('meta.strictOff')), 'strict-review state is reported by the settings grid');
+  assert.ok(text.includes(tr('diag.configFile')));
+  assert.ok(text.includes(tr('meta.strictOff')), 'strict-review state is reported by the diagnostics grid');
+  assert.equal(text.includes(tr('settings.dbPath')), false, '数据位置不再作为诊断行');
   // footer: export/import/maintenance with expected buttons
   const footer = findByClass(tree, 'ds-soul-maint');
   assert.equal(footer.length, 1);
@@ -1842,23 +1844,12 @@ test('M5-D app: snapshot scopes 喂给范围下拉、coexist 共存提示按条�
   const coAuto = Object.assign({}, s, { stats: base.stats, tabs: base.tabs, raw: base.raw, coexist: { mode: 'auto', detected: true, effective: 'compact' } });
   tree = appObj.View(baseC(win, { tab: 'profile', snap: coAuto }));
   let t = textOf(tree);
-  assert.ok(t.includes(tr('settings.coexistMode')));
-  assert.ok(t.includes(tr('settings.coexistCompact')));
-  assert.equal(t.includes(tr('settings.coexistAutoUndetected')), false, 'detected=true 不显示未检测提示');
-  const row = findAll(tree, (n) => n.props['data-coexist-mode'] === 'auto')[0];
-  assert.ok(row && row.props['data-coexist-effective'] === 'compact' && row.props['data-coexist-detected'] === '1');
-
-  const coUndetected = Object.assign({}, base, { coexist: { mode: 'auto', detected: false, effective: 'standard' } });
-  tree = appObj.View(baseC(win, { tab: 'profile', snap: coUndetected }));
-  t = textOf(tree);
-  assert.ok(t.includes(tr('settings.coexistAutoUndetected')), 'auto 且未检测到时提示手动开启共存');
-  assert.ok(t.includes(tr('settings.coexistStandard')));
-  const coOn = Object.assign({}, base, { coexist: { mode: 'on', detected: false, effective: 'compact' } });
-  tree = appObj.View(baseC(win, { tab: 'profile', snap: coOn }));
-  t = textOf(tree);
-  assert.ok(t.includes(tr('settings.coexistModeOn')));
-  assert.equal(t.includes(tr('settings.coexistAutoUndetected')), false, '手动 on 时即使未检测到也不提示');
-  // 缺失 / 非法字段 → 静默不显示
+  // v6：诊断只留六行，共存档位不再出现在面板上
+  assert.equal(t.includes(tr('settings.coexistMode')), false);
+  // v6：诊断只留六行，共存档位整行从面板撤下（宿主日志里仍有，界面不再占位）
+  assert.equal(t.includes(tr('settings.coexistMode')), false);
+  assert.equal(t.includes(tr('settings.coexistCompact')), false);
+  assert.equal(t.includes(tr('settings.coexistAutoUndetected')), false);
   tree = appObj.View(baseC(win, { tab: 'profile', snap: base }));
   t = textOf(tree);
   assert.equal(t.includes(tr('settings.coexistMode')), false);
@@ -2285,8 +2276,9 @@ test('v5: 折叠区收纳、更多菜单、原话入口、诊断中文化、范�
 
   // 诊断信息中文化：键名中文，值含版本与注入状态
   const diagText = textOf(findByClass(tree, 'ds-soul-diag')[0]);
-  for (const k of ['diag.version', 'diag.inject', 'diag.lang']) assert.ok(diagText.includes(tr(k)), '诊断键 ' + k);
-  assert.ok(diagText.includes('v' + String(legacySnap.version)) || diagText.includes(tr('misc.dash')));
+  for (const k of ['settings.strictReview', 'settings.auto', 'settings.dbSize', 'settings.generatedAt', 'diag.lang', 'diag.configFile']) assert.ok(diagText.includes(tr(k)), '诊断行 ' + k);
+  // 版本 / 注入 / 数据位置降级为宿主日志的事，不再占诊断行
+  for (const k of ['diag.version', 'diag.inject', 'settings.dbPath']) assert.ok(!diagText.includes(tr(k)), '诊断行已移除 ' + k);
 
   // 项目范围只显示末段目录名，全路径不上界面
   const scoped = snapOf(DS, { tab: 'rule', items: [mem({ kind: 'rule', scope: 'project:E:/deep/secret-path', content: '规则正文' })], total: 1 });
