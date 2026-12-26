@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 648, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
+  assert.equal(zk.length, 650, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -2276,4 +2276,26 @@ test('i18n：每条都是 [中文, 英文] 二元素数组（裸字符串会被�
     if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || typeof v[1] !== 'string') bad.push(key + ' -> ' + JSON.stringify(v).slice(0, 40));
   }
   same(bad, [], '所有文案键都必须是 [zh, en] 数组');
+});
+
+test('v5：设置面板写明视图筛选只影响显示；待确认/已拦截按钮文案按状态映射', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'lesson', items: [] });
+
+  // 设置折叠里必须有「视图筛选」的说明：它不发请求、不改计数
+  const tree = appObj.View(baseC(win, { tab: 'lesson', snap }));
+  const settings = textOf(findByClass(tree, 'ds-soul-settings')[0]);
+  assert.ok(settings.includes(tr('settings.viewFilterHint')), '设置面板说明视图筛选只影响显示');
+  assert.ok(tr('settings.viewFilterHint').includes('不改变服务端'), '说明里点明不改服务端筛选');
+
+  // 终态动作名：待确认=批准/拒绝，已拦截=转为待确认/忽略
+  assert.equal(tr('act.approve'), '批准');
+  assert.equal(tr('act.reject'), '拒绝');
+  assert.equal(tr('act.release'), '转为待确认');
+  assert.equal(tr('act.dismiss'), '忽略');
 });
