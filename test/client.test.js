@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 658, 'exact key count: … + v6 config-path/scope-label keys');
+  assert.equal(zk.length, 653, 'exact key count: … + v6 config-path/scope-label keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -1276,7 +1276,7 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   const etext = textOf(tree);
   assert.ok(etext.includes(tr('modal.edit.title', { id: 5 })));
   assert.ok(etext.includes(tr('form.noChanges')));
-  assert.ok(etext.includes(tr('form.edit.note')));
+  assert.ok(etext.includes(tr('form.add.noteShort')));
   assert.equal(findByClass(tree, 'ds-soul-form__errorbox').length, 1);
   // scope form queries to the dialog (the maintenance footer's import textarea is also on the page)
   const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
@@ -1297,7 +1297,7 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   const factDlg = findAll(appObj.View(baseC(win, { snap: s, modal: factEdit })), (n) => n.props.role === 'dialog')[0];
   assert.equal(findAll(factDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'valid_from + valid_to only');
   assert.ok(textOf(factDlg).includes(tr('form.keysOther')));
-  assert.ok(textOf(factDlg).includes(tr('form.edit.note')));
+  assert.ok(textOf(factDlg).includes(tr('form.add.noteShort')));
   // 旧事实：类型是只读文本「事实（旧）」，编辑对话框里没有可改类型的下拉
   const factKindRow = findByClass(factDlg, 'ds-soul-form__readonly')[0];
   assert.ok(factKindRow, '旧事实的类型以只读文本展示');
@@ -1313,9 +1313,9 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   const atext = textOf(tree);
   assert.ok(atext.includes(tr('modal.add.title')));
   assert.ok(atext.includes(tr('form.keysLoreRequired')));
-  assert.ok(atext.includes(tr('form.add.loreNote')));
-  assert.ok(atext.includes(tr('form.add.sensitiveHint')));
-  assert.ok(atext.includes(tr('form.scopeHint')));
+  // 说明压成一句：内容重复或命中敏感规则先进待确认；范围只留单选提示，不再摆内部格式
+  assert.ok(atext.includes(tr('form.add.noteShort')));
+  assert.equal(atext.includes('project:'), false, '范围提示不出现内部键名');
   // 范围不再是手填全路径：改成「项目 / 个人」分段 + 项目下拉
   assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'no scope text input');
   assert.equal(findAll(addDlg, (n) => n.props.role === 'radio').length, 2, 'scope segmented into 项目/个人');
@@ -1330,14 +1330,14 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   // lore add shows the trigger-word field; profile is no longer creatable
   const loreTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'lore' }), error: '' } }));
   assert.ok(textOf(loreTree).includes(tr('form.keysLoreHint')));
-  assert.ok(textOf(loreTree).includes(tr('form.add.loreNote')));
+  assert.ok(textOf(loreTree).includes(tr('form.add.noteShort')));
   assert.equal(findAll(loreTree, (n) => n.type === 'option').some((o) => o.props.value === 'profile'), false, '旧画像不再出现在可新建类型里');
   // fact add hides the keys field entirely (the add form only asks for keys on profile/lore)
   const factAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'fact' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
   // 键名不对 fact 显示；范围已改成分段控件，文本输入只剩生效期起止
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'no keys field, no scope input');
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'scope is not a text input');
-  assert.ok(textOf(factAddDlg).includes(tr('form.add.factNote')));
+  assert.ok(textOf(factAddDlg).includes(tr('form.add.noteShort')));
 
   // release modal: masked preview, content/kind/keys fields, note
   const relForm = { content: '', kind: 'fact', keys: '' };
@@ -1696,8 +1696,8 @@ test('M5-D app: 编辑冲突保留输入并提供采用最新；pin/敏感失败
   assert.ok(src.includes("trRef.current('form.edit.sensitive')"));
 
   // P2：form.edit.note 与归档确认文案一致（归档可恢复、不会物理删除）
-  assert.ok(sensText.includes(tr('form.edit.note')));
-  assert.equal(tr('form.edit.note').includes('归档后不可恢复'), false);
+  assert.ok(sensText.includes(tr('form.add.noteShort')));
+  assert.equal(tr('form.add.noteShort').includes('归档后不可恢复'), false);
   assert.ok(tr('confirm.archive.body').includes('不会物理删除'));
   assert.ok(tr('confirm.archive.body').includes('恢复'));
 });
@@ -2359,3 +2359,116 @@ test('v5：设置面板写明视图筛选只影响显示；待确认/已拦截�
   assert.equal(tr('act.release'), '转为待确认');
   assert.equal(tr('act.dismiss'), '忽略');
 });
+
+
+test('v7: 批准/拒绝/归档的去向提示文案与「查看」跳转目标固定', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+
+  const approve = DS.app.moveNotice('approve', { kind: 'rule' }, tr);
+  assert.equal(approve.text, '已批准，已归入「协作规范」');
+  same(approve.view, { tab: 'rule' });
+
+  const approveUnknown = DS.app.moveNotice('approve', {}, tr);
+  assert.equal(approveUnknown.text, '已批准');
+
+  const reject = DS.app.moveNotice('reject', {}, tr);
+  assert.equal(reject.text, '已拒绝，已移入「已拦截」');
+  same(reject.view, { tab: 'blocked' });
+
+  const archive = DS.app.moveNotice('archive', {}, tr);
+  assert.equal(archive.text, '已归档，可在状态筛选「已归档」查看');
+  same(archive.view, { status: 'archived' });
+
+  assert.equal(DS.app.moveNotice('pin', {}, tr), null, '其他动作不改变向提示');
+  assert.equal(tr('act.view'), '查看');
+
+  // 英文侧同步存在，不出现中文回退
+  const en = DS.i18n.makeTranslator('en');
+  assert.ok(DS.app.moveNotice('approve', { kind: 'rule' }, en).text.includes('Approved'));
+  assert.ok(DS.app.moveNotice('archive', {}, en).text.includes('Archived'));
+});
+
+test('v7: toast 渲染「查看」按钮，点击把视图切回目标位置', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'rule', items: [] });
+
+  let clicked = null;
+  const tree = appObj.View(baseC(win, {
+    tab: 'pending', snap,
+    toasts: [{ id: 7, tone: 'success', text: tr('toast.approvedInto', { cat: tr('kind.rule') }), action: { label: tr('act.view'), view: { tab: 'rule' } } }],
+    onToastAction: (t) => { clicked = t; }
+  }));
+  const btn = findByClass(tree, 'ds-soul-toast__action')[0];
+  assert.ok(btn, 'toast 里有「查看」按钮');
+  assert.equal(textOf(btn), '查看');
+  btn.props.onClick();
+  assert.ok(clicked && clicked.id === 7 && clicked.action.view.tab === 'rule');
+});
+
+test('v7: 对话框文案清理——范围只说单选、世界书改背景资料、高级选项默认收起', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'rule', items: [] });
+  const form = { kind: 'rule', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '', data: '' };
+  const tree = appObj.View(baseC(win, { snap, modal: { type: 'add', form, error: '' } }));
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  const text = textOf(dlg);
+
+  assert.equal(text.includes('project:'), false, '范围提示不再出现 project:<路径>');
+  assert.equal(text.includes('global'), false, '范围提示不再出现 global 字样');
+  assert.ok(text.includes(tr('form.scopeSingle')), '只保留单选提示');
+  assert.equal(text.includes('世界书'), false, '世界书统一叫背景资料');
+  assert.ok(text.includes(tr('form.add.noteShort')), '底部说明压成一句');
+  assert.equal(text.includes('duplicate_exact'), false, '不出现代码词 duplicate_exact');
+  assert.equal(text.includes('留空等同'), false, '不出现 JSON 示例说明');
+
+  // 高级选项：默认收起，里面只有固定、生效时间、失效时间、附加数据
+  const adv = findByClass(dlg, 'ds-soul-fold')[0];
+  assert.ok(adv, '存在高级选项折叠区');
+  assert.notEqual(adv.props.open, true, '默认收起');
+  assert.equal(textOf(findByClass(adv, 'ds-soul-fold__head')[0]), '高级选项');
+  const advText = textOf(adv);
+  ['固定', '生效时间', '失效时间', '附加数据'].forEach((label) => assert.ok(advText.includes(label), '高级选项包含 ' + label));
+  // 主体里不再有这几个字段（固定勾选只在折叠区内出现一次）
+  const checks = findAll(dlg, (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.equal(checks.length, 1, '固定勾选只出现一次');
+  assert.ok(findAll(adv, (n) => n.type === 'input' && n.props.type === 'checkbox').length === 1);
+});
+
+test('v7: 危险操作用红色描边按钮；导入说明只留一句', () => {
+  const win = loadHelpers();
+  const stylesSrc = read('lib/client/styles.js');
+
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const tree = appObj.View(baseC(win, { tab: 'rule', snap: snapOf(DS, { tab: 'rule', items: [] }), moreOpen: true }));
+  // 危险按钮：红色描边 + 常规文字色（不用红字），实心红只留给二次确认
+  const dangerRule = stylesSrc.split(String.fromCharCode(10)).find((l) => l.includes('.ds-soul-btn--danger{')) || '';
+  assert.ok(dangerRule.includes('border-color: var(--ds-danger)'), '危险按钮是红描边');
+  assert.ok(dangerRule.includes('color: var(--ds-text-1)'), '危险按钮文字不用红色');
+  const dangerTextColor = dangerRule.replace(/border-color:[^;]*;/g, '');
+  assert.equal(dangerTextColor.includes('color: var(--ds-danger)'), false, '危险按钮不再用红字');
+  const footer = findByClass(tree, 'ds-soul-maint')[0];
+  assert.ok(footer, '维护区已渲染');
+  const danger = findAll(footer, (n) => n.type === 'button' && String(n.props.className || '').includes('ds-soul-btn--danger'));
+  assert.ok(danger.length >= 3, '危险区有三个红描边按钮');
+  assert.equal(tr('footer.backupNote'), '导入的条目一律进入「待确认」。');
+  assert.ok(textOf(footer).includes('导入的条目一律进入「待确认」。'));
+  assert.equal(textOf(footer).includes('与现有内容重复的条目会被跳过'), false, '导入说明不再长篇');
+});
+
