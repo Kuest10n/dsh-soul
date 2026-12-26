@@ -20,3 +20,6 @@ soul.db
 *.db-wal
 *.db-shm
 .tmp/
+
+# 本地临时脚本与产物（不入库）
+.tmp-run/
