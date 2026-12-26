@@ -9,6 +9,7 @@
  *      （截图不参与文本扫描，截图内容由第 3 条和人工核对保证）。
  *   2. docs/ui/** 里出现的记忆编号只允许是 101–104。
  *   3. docs/** 里不出现本机绝对路径（盘符 + 用户主目录名）与真实会话 ID 前缀。
+ *   4. docs/** 里不得出现文件名含 "rejudge-facts" 的文件（改判提案表含真实记忆，只存仓库外）。
  *
  * 用法：node scripts/ui-mock/scan-docs.mjs [--db <path>] [--dir <docs 目录>]
  * 退出码：0 干净，1 有命中，2 环境问题（库不存在等，跳过库相关检查并报告）。
@@ -32,6 +33,20 @@ const DOCS = join(ROOT, argOf('--dir', 'docs'));
 const DB_PATH = argOf('--db', join(homedir(), '.dsh', 'state', 'dsh-soul', 'soul.db'));
 
 const problems = [];
+
+/* ------------------------------------------------- 改判提案表不得进仓库 */
+// 旧 fact 改判提案表里有真实记忆正文，只允许存放在 ~/.dsh/state/dsh-soul/rejudge-facts.md。
+{
+  const walkAll = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walkAll(full);
+      else if (/rejudge-facts/i.test(entry.name)) problems.push(`${relative(ROOT, full)}: 改判提案表不得放进仓库（只存 ~/.dsh/state/dsh-soul/rejudge-facts.md）`);
+    }
+  };
+  walkAll(DOCS);
+}
 
 /* ------------------------------------------------------------ 会话 ID 后缀 */
 
