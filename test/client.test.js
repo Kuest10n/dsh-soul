@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 626, 'exact key count: M5-D + R1 mode keys + panel-redesign keys + v3 view-filter keys + sort keys + v4 pending/blocked card keys + scope picker');
+  assert.equal(zk.length, 648, 'exact key count: … + v5 fold/more-menu/diagnostics keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -652,9 +652,10 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   assert.equal(text.includes(tr('lang.switch')), false, 'loading screen has no folds yet');
 
   const tabs = findAll(tree, (n) => n.props.role === 'tab');
-  assert.equal(tabs.length, 8, 'five new kinds + raw/pending/blocked during loading; legacy tabs hidden at zero');
-  same(tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'fact', 'profile', 'episode', 'raw', 'pending', 'blocked'].filter((k) => k !== 'fact' && k !== 'profile' && k !== 'episode'));
-  same(tabs.map((t) => t.props.className.split(' ')[0]), Array(8).fill('ds-soul-cat'), 'categories are the new strip, not pill tabs');
+  // 分类栏只留五个新类型 + 待确认；原话搬到头部，「已拦截」与旧类型收进「更多 ▾」。
+  assert.equal(tabs.length, 6, 'five new kinds + pending in the strip');
+  same(tabs.map((t) => t.key), ['rule', 'preference', 'lore', 'lesson', 'summary', 'pending']);
+  same(tabs.map((t) => t.props.className.split(' ')[0]), Array(6).fill('ds-soul-cat'), 'categories are the new strip, not pill tabs');
   assert.equal(tabs.filter((t) => t.props['aria-selected'] === 'true').length, 1);
   assert.equal(tabs[0].props['aria-selected'], 'true');
   assert.ok(tabs[0].props['aria-label'].includes(tr('tab.rule')));
@@ -666,7 +667,7 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   const statuses = findAll(tree, (n) => n.props.role === 'status');
   assert.ok(statuses.length >= 1);
   // the first effect injects the stylesheet (ensureStyles is idempotent)
-  assert.equal(record.effects.length, 8, 'ensureStyles + card clamp measuring + initial load + poll + timer cleanup + modal focus + search debounce + category measurement');
+  assert.equal(record.effects.length, 9, '… + 「更多 ▾」点外部收起监听');
   record.effects[0].fn();
   assert.equal(win.document.head.children.length, 1);
   assert.equal(win.document.head.children[0].id, 'ds-soul-style');
@@ -781,7 +782,7 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   // loading
   let tree = appObj.View(baseC(win, { snap: null, loading: true }));
   assert.ok(textOf(tree).includes(tr('state.loading')));
-  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 8);
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 6);
   assert.equal(findByClass(tree, 'ds-soul-skeleton').length, 1);
 
   // memory tab with pinned + archived cards
@@ -796,10 +797,12 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   const text = textOf(tree);
   assert.ok(text.includes('用户住在上海'));
   assert.ok(text.includes('旧偏好：喜欢茶'));
-  assert.ok(text.includes(tr('badge.pinned')));
+  // 置顶用固定槽位的星标表示（★/☆），不再是文字小标签
+  assert.equal(findByClass(tree, 'ds-soul-star--on').length, 1);
   assert.ok(text.includes(tr('badge.archived')));
   assert.ok(text.includes(tr('badge.stale')));
-  assert.ok(text.includes(tr('scope.projectLabel', { path: 'E:/work' })));
+  // 项目范围只显示末段目录名
+  assert.ok(text.includes('work'));
   assert.ok(text.includes('user'));
   assert.ok(text.includes('city'));
   const cards = findByClass(tree, 'ds-soul-card');
@@ -825,7 +828,8 @@ test('app: View loading state, memory cards, badges, actions and empty states', 
   const scopeLabels = findByClass(menu, 'ds-soul-scope__opt').map((n) => textOf(n).trim());
   const scopeChecks = findAll(menu, (n) => n.type === 'input' && n.props.type === 'checkbox');
   assert.equal(scopeChecks.length, scopeLabels.length);
-  same(scopeLabels, [tr('scope.global'), tr('filter.scope.project', { path: 'E:/work' })]);
+  // 项目范围只显示末段目录名（全路径不落界面）
+  same(scopeLabels, [tr('scope.global'), tr('filter.scope.project', { path: 'work' })]);
   assert.equal(scopeChecks.every((n) => n.props.checked === true), true, '默认全部勾上 = 全部范围');
 
   // empty state (no filters) shows title + hint
@@ -1013,7 +1017,7 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   // view bar: the three view filters (client-side, default 全部), the 修改 shortcut and the
   // read-only origin line
   assert.ok(text.includes(tr('view.all')) && text.includes(tr('view.work')) && text.includes(tr('view.role')));
-  assert.ok(text.includes(tr('ui.changeMode')));
+  assert.ok(text.includes(tr('act.modes')), '修改入口现在叫「模式」');
   assert.ok(text.includes(tr('ui.source')));
   const segs = findAll(tree, (n) => n.props.role === 'radio');
   assert.equal(segs.length, 3);
@@ -1021,7 +1025,10 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   assert.ok(textOf(segs.find((n) => n.props['aria-checked'] === 'true')).includes(tr('view.all')));
   // category strip is a tablist; legacy categories appear only when they still hold rows
   assert.equal(findByClass(tree, 'ds-soul-cats').length, 1);
-  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, DS.util.visibleTabs(s.tabs).length);
+  // 条带只渲染类型页 + 待确认；「原话」在头部，「已拦截」与旧类型在「更多 ▾」，
+  // 但当前选中的旧类型会临时并回条带，方便看到「你在哪」
+  assert.equal(findAll(tree, (n) => n.props.role === 'tab').length, 7);
+  assert.equal(findByClass(tree, 'ds-soul-more__btn').length, 1, '旧类型有「更多 ▾」入口');
   // stats bar: 10 cells with counts + formatted db size
   const stats = findByClass(tree, 'ds-soul-stat');
   assert.equal(stats.length, 10);
@@ -1029,7 +1036,8 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   // three folds at the bottom; settings and maintenance live inside them, closed by default
   const folds = findByClass(tree, 'ds-soul-fold');
   assert.equal(folds.length, 3);
-  same(folds.map((f) => textOf(findAll(f, (n) => n.type === 'summary')[0])), [tr('act.settings'), tr('mode.title'), tr('ui.footerFold')]);
+  const foldText = folds.map((f) => textOf(findAll(f, (n) => n.type === 'summary')[0])).join(' | ');
+  for (const k of ['fold.session', 'fold.diag', 'fold.maint', 'fold.dangerMeta']) assert.ok(foldText.includes(tr(k)), '折叠区标题 ' + k);
   assert.equal(folds.filter((f) => f.props.open === true).length, 0, 'folds start closed');
   assert.ok(text.includes(tr('lang.switch')), 'language toggle moved into the settings fold');
   // read-only settings block with note; no invented settings-save button
@@ -1043,12 +1051,21 @@ test('app: View header/stats/settings/footer surfaces and stale notice', () => {
   const footer = findByClass(tree, 'ds-soul-maint');
   assert.equal(footer.length, 1);
   const ftext = textOf(footer[0]);
-  assert.ok(ftext.includes(tr('ui.footerFoldHint')), 'the maintenance fold explains itself in one line');
-  assert.ok(ftext.includes(tr('footer.exportTitle')));
+  // 三组：备份（导出+导入）、原话、危险操作；每组一行说明
+  assert.ok(ftext.includes(tr('footer.backupGroup')));
+  assert.ok(ftext.includes(tr('footer.backupNote')));
+  assert.ok(ftext.includes(tr('footer.rawGroup')));
+  assert.ok(ftext.includes(tr('footer.dangerTitle')));
+  assert.ok(ftext.includes(tr('footer.dangerNote')));
   assert.ok(ftext.includes(tr('footer.importTitle')));
-  assert.ok(ftext.includes(tr('raw.maintenance')));
-  for (const key of ['act.export', 'act.importPick', 'act.importText', 'act.markStale', 'act.archiveStale', 'act.clearRawAll', 'act.clearRawSession', 'act.purgeDeletedRaw', 'act.syncDeletedRaw']) {
+  for (const key of ['act.export', 'act.importPick', 'act.importText', 'act.clearRawAll', 'act.clearRawSession', 'act.purgeDeletedRaw', 'act.syncDeletedRaw']) {
     assert.ok(findAll(footer[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'button ' + key + ' exists');
+  }
+  // 过时检测/归档挪进「诊断信息」折叠区，不再占用维护区
+  const diag = findByClass(tree, 'ds-soul-diag');
+  assert.equal(diag.length, 1);
+  for (const key of ['act.markStale', 'act.archiveStale']) {
+    assert.ok(findAll(diag[0], (n) => n.type === 'button' && textOf(n) === tr(key)).length === 1, 'diag button ' + key);
   }
   // sensitive export checkbox defaults to unchecked; "clear session" disabled without a session
   const checks = findAll(footer[0], (n) => n.type === 'input' && n.props.type === 'checkbox');
@@ -1296,14 +1313,16 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.ok(atext.includes(tr('form.add.loreNote')));
   assert.ok(atext.includes(tr('form.add.sensitiveHint')));
   assert.ok(atext.includes(tr('form.scopeHint')));
-  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 1, 'scope text input');
+  // 范围不再是手填全路径：改成「项目 / 个人」分段 + 项目下拉
+  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'no scope text input');
+  assert.equal(findAll(addDlg, (n) => n.props.role === 'radio').length, 2, 'scope segmented into 项目/个人');
   const addSelects = findAll(addDlg, (n) => n.type === 'select');
   assert.equal(addSelects.length, 2, 'kind + importance');
   const addKinds = findAll(addSelects[0], (n) => n.type === 'option').map((o) => o.props.value);
   same(addKinds, ['rule', 'preference', 'lore', 'lesson', 'summary']);
   assert.equal(addSelects[0].props.value, 'lore');
   assert.equal(addSelects[1].props.value, '3');
-  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 4, 'scope, keys, valid_from, valid_to');
+  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'keys, valid_from, valid_to（范围改成分段控件）');
   assert.equal(findAll(addDlg, (n) => n.type === 'textarea').length, 2, 'content + data');
   // lore add shows the trigger-word field; profile is no longer creatable
   const loreTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'lore' }), error: '' } }));
@@ -1312,8 +1331,9 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(findAll(loreTree, (n) => n.type === 'option').some((o) => o.props.value === 'profile'), false, '旧画像不再出现在可新建类型里');
   // fact add hides the keys field entirely (the add form only asks for keys on profile/lore)
   const factAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'fact' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
-  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'no keys field');
-  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text')[0].props.value, 'global', 'first remaining text input is scope');
+  // 键名不对 fact 显示；范围已改成分段控件，文本输入只剩生效期起止
+  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'no keys field, no scope input');
+  assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'scope is not a text input');
   assert.ok(textOf(factAddDlg).includes(tr('form.add.factNote')));
 
   // release modal: masked preview, content/kind/keys fields, note
@@ -1807,13 +1827,14 @@ test('M5-D app: snapshot scopes 喂给范围下拉、coexist 共存提示按条�
   let picker = findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'))[0];
   assert.ok(picker, '范围多选控件存在');
   let optText = findByClass(tree, 'ds-soul-scope__opt').map((n) => textOf(n));
-  for (const sc of fullScopes) assert.ok(optText.some((x) => x.includes(sc === 'global' ? tr('scope.global') : sc.slice('project:'.length))), '范围清单包含 ' + sc);
+  // 项目范围只显示末段目录名，全路径不上界面
+  for (const sc of fullScopes) assert.ok(optText.some((x) => x.includes(sc === 'global' ? tr('scope.global') : sc.split('/').pop())), '范围清单包含 ' + sc);
   // 字段缺失时只从条目/当前筛选推导，不报错
   s = snapOf(DS, { tab: 'fact', items: [mem({ scope: 'project:E:/c' })], scopes: undefined });
   tree = appObj.View(baseC(win, { tab: 'fact', snap: s }));
   picker = findAll(tree, (n) => n.type === 'summary' && n.props['aria-label'] === tr('filter.scope'))[0];
   assert.ok(picker);
-  assert.ok(findByClass(tree, 'ds-soul-scope__opt').map((n) => textOf(n)).some((x) => x.includes('E:/c')), '从条目推导出范围');
+  assert.ok(findByClass(tree, 'ds-soul-scope__opt').map((n) => textOf(n)).some((x) => x.includes('c')), '从条目推导出范围（末段目录名）');
 
   // 共存提示（预留前端）：顶层 snap.coexist 存在则显示模式/档位；auto&&!detected 时提示手动开启；缺失静默
   const base = snapOf(DS, { tab: 'profile', items: [mem()] });
@@ -2141,8 +2162,118 @@ test('v4: 旧类型分类只在仍有活跃行时出现，标签带（旧）', (
   const withLegacy = snapOf(DS, { tab: 'rule', stats: stats(2), items: [], total: 0 });
   tree = appObj.View(baseC(win, { tab: 'rule', snap: withLegacy }));
   keys = findAll(tree, (n) => n.props.role === 'tab').map((t) => t.key);
-  assert.ok(keys.includes('fact'), '旧事实仍有活跃行时显示分类');
-  const factTab = findAll(tree, (n) => n.props.role === 'tab').find((t) => t.key === 'fact');
-  assert.ok(textOf(factTab).includes(tr('tab.fact')));
+  assert.equal(keys.includes('fact'), false, '旧类型不占条带，收进「更多 ▾」');
+  assert.ok(DS.util.visibleTabs(withLegacy.tabs).some((t) => t.key === 'fact'), '旧事实仍有活跃行时仍可进入「更多」');
+  assert.equal(findByClass(tree, 'ds-soul-more__btn').length, 1, '出现「更多 ▾」入口');
   assert.ok(tr('tab.fact').includes('（旧）'), '旧分类标签带（旧）');
+});
+
+/* ------------------------------------------------------------------ v5 */
+
+test('v5: 折叠区收纳、更多菜单、原话入口、诊断中文化、范围末段', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+
+  // 旧类型计数 > 0 时不占条带，收进「更多 ▾」菜单
+  const legacySnap = snapOf(DS, { tab: 'rule', items: [], total: 0 });
+  let tree = appObj.View(baseC(win, { tab: 'rule', snap: legacySnap, moreOpen: true }));
+  let tabs = findAll(tree, (n) => n.props.role === 'tab').map((t) => t.key);
+  // 「已拦截」不占条带：它只在有条目时进「更多 ▾」
+  same(tabs, ['rule', 'preference', 'lore', 'lesson', 'summary', 'pending']);
+  assert.equal(tabs.includes('blocked'), false, '已拦截不占分类栏');
+  assert.equal(findByClass(tree, 'ds-soul-more__btn').length, 1);
+  const menuItems = findAll(tree, (n) => n.props.role === 'menuitemradio');
+  same(menuItems.map((n) => String(n.key).replace(/^i:/, '')).sort(), ['blocked', 'episode', 'fact', 'profile']);
+  const moreHead = findByClass(tree, 'ds-soul-more__head')[0];
+  assert.equal(textOf(moreHead), tr('tab.moreGroup'), '「更多」分组标题改成其它类型');
+  assert.ok(textOf(menuItems.find((n) => String(n.key).replace(/^i:/, '') === 'fact')).includes(tr('tab.fact')));
+
+  // 「更多」收起后菜单不渲染
+  tree = appObj.View(baseC(win, { tab: 'rule', snap: legacySnap, moreOpen: false }));
+  assert.equal(findAll(tree, (n) => n.props.role === 'menuitemradio').length, 0);
+
+  // 头部「原话」入口：按钮文案是「原话」，当前在 raw 时按下态
+  const headerTree = appObj.View(baseC(win, { tab: 'raw', snap: legacySnap }));
+  const rawBtn = findAll(headerTree, (n) => n.type === 'button' && textOf(n) === tr('act.raw'))[0];
+  assert.ok(rawBtn, '原话入口在头部');
+  assert.equal(rawBtn.props['aria-pressed'], 'true');
+  assert.equal(rawBtn.props['aria-label'], tr('act.raw'), '按钮名不带说明长句');
+
+  // 会话折叠：有会话清单时用下拉，不再手填会话 ID
+  const sessSnap = snapOf(DS, {
+    tab: 'rule', items: [], total: 0,
+    sessions: [{ sessionId: 'sess-abcdef123456', messages: 7, updatedAt: '2026-12-25T07:00:00.000Z' }]
+  });
+  tree = appObj.View(baseC(win, { tab: 'rule', snap: sessSnap, session: 'sess-abcdef123456' }));
+  const sessSelect = findByClass(tree, 'ds-soul-modes__select');
+  assert.equal(sessSelect.length, 1, '会话下拉存在');
+  const opts = findAll(sessSelect[0], (n) => n.type === 'option').map((o) => o.props.value);
+  assert.ok(opts.includes('sess-abcdef123456'));
+  assert.equal(findAll(tree, (n) => n.props.id === 'ds-soul-mode-session').length, 0, '没有手填 ID 框');
+
+  // 诊断信息中文化：键名中文，值含版本与注入状态
+  const diagText = textOf(findByClass(tree, 'ds-soul-diag')[0]);
+  for (const k of ['diag.version', 'diag.inject', 'diag.lang']) assert.ok(diagText.includes(tr(k)), '诊断键 ' + k);
+  assert.ok(diagText.includes('v' + String(legacySnap.version)) || diagText.includes(tr('misc.dash')));
+
+  // 项目范围只显示末段目录名，全路径不上界面
+  const scoped = snapOf(DS, { tab: 'rule', items: [mem({ kind: 'rule', scope: 'project:E:/deep/secret-path', content: '规则正文' })], total: 1 });
+  const scopeTree = appObj.View(baseC(win, { tab: 'rule', snap: scoped }));
+  const st = textOf(scopeTree);
+  assert.ok(st.includes('secret-path'));
+  assert.equal(st.includes('E:/deep'), false, '不显示项目全路径');
+});
+
+
+test('v5：折叠区标题内联兜底、导入文本提示待确认、新类型进条带且「更多」入口仍在', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const snap = snapOf(DS, { tab: 'lesson', items: [] });
+  const tree = appObj.View(baseC(win, { tab: 'lesson', snap }));
+
+  // 折叠区标题用 span + 内联字号：宿主对 summary 的 font 规则与插件同特异性却后注入，
+  // 纯 CSS 会输，所以标题元素自带内联样式，测试锁定这个防回退。
+  const titles = findByClass(tree, 'ds-soul-fold__title');
+  assert.equal(titles.length, 3, '三个折叠区标题都用 span');
+  assert.equal(titles[0].type, 'span');
+  assert.equal(String(titles[0].props.style && titles[0].props.style.fontSize), '13px');
+
+  // 导入文本面板必须提醒：导入后一律待确认，且原文可以不随包带。
+  const maint = findByClass(tree, 'ds-soul-maint')[0];
+  assert.ok(textOf(maint).includes(tr('footer.importPendingHint')), '导入文本区有待确认提示');
+
+  // 新类型直接进条带；「更多」入口留给旧类型
+  assert.ok(findAll(tree, (n) => n.props.role === 'tab').length >= 5, '类型条带渲染');
+  assert.equal(findByClass(tree, 'ds-soul-more__btn').length, 1);
+
+  // 已拦截计数为 0 时整块消失：条带没有它，「更多」也不出现（旧类型计数同样为 0）
+  const zeroSnap = snapOf(DS, {
+    tab: 'lesson', items: [],
+    stats: Object.assign({}, rawSnapshot().stats, { blocked: 0, pending: 0, counts: { rule: 1, preference: 0, lore: 0, lesson: 0, summary: 0, profile: 0, fact: 0, episode: 0, raw: 0 } })
+  });
+  const zeroTree = appObj.View(baseC(win, { tab: 'lesson', snap: zeroSnap }));
+  const zeroTabs = findAll(zeroTree, (n) => n.props.role === 'tab').map((t) => t.key);
+  assert.equal(zeroTabs.includes('blocked'), false, '计数 0 时不出已拦截');
+  assert.equal(findByClass(zeroTree, 'ds-soul-more__btn').length, 0, '计数 0 时不出「更多」');
+});
+
+
+test('i18n：每条都是 [中文, 英文] 二元素数组（裸字符串会被当成按字符取下标）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const TABLE = win.__DshSoul.i18n.TABLE;
+  const bad = [];
+  for (const key of Object.keys(TABLE)) {
+    const v = TABLE[key];
+    if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || typeof v[1] !== 'string') bad.push(key + ' -> ' + JSON.stringify(v).slice(0, 40));
+  }
+  same(bad, [], '所有文案键都必须是 [zh, en] 数组');
 });
