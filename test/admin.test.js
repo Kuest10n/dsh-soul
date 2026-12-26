@@ -9,6 +9,7 @@ import { Config } from '../lib/config.js';
 import { createSoulStore } from '../lib/store/index.js';
 import { createAdminApi, ADMIN_TABS } from '../lib/admin.js';
 import { normalizeScope } from '../lib/scope.js';
+import { normalizeForSearch } from '../lib/normalize.js';
 
 const NOW = '2026-12-25T02:00:00.000Z';
 const NOW_MS = Date.parse(NOW);
@@ -28,9 +29,29 @@ const visible = (db, id) => n(db, 'SELECT COUNT(*) AS c FROM visible_memories WH
 const addRaw = (store, sessionId, msgIndex, text, role = 'user') =>
   store.addRawMessage({ sessionId, msgIndex, role, text });
 
+// A7：新增通道（面板「新增记忆」）只收五个新类型。旧键 profile / episode / fact 的历史数据
+// 只能直连写库造出来——它们本来就不该走新增通道。
+const INSERT_LEGACY_MEMORY = "INSERT INTO memories (kind, scope, mode, norm_content, content, data, index_body, keys, importance, origin, review, stale, archived, pinned, valid_from, valid_to, source_session, job_id, created_at, updated_at, last_accessed_at, access_count, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, NULL, ?, ?, NULL, 0, 1)";
+function addOldMemory(store, fields = {}) {
+  const { kind, content, scope = 'global', keys = '', importance = 3, origin = 'user', review = 'auto', source_session = '', pinned = false, valid_from = null, valid_to = null, data = '{}', mode } = fields;
+  // 与 lib/store/memories.js addMemory 等价：库里存的是规范化后的 scope（admin 的 mode / scope 过滤都按它比对）。
+  const storedScope = normalizeScope(scope === undefined ? 'global' : scope);
+  const resolved = mode || store.resolveMode({ sessionId: source_session, scope });
+  const info = store.db.prepare(INSERT_LEGACY_MEMORY)
+    .run(kind, storedScope, resolved, normalizeForSearch(content), content, data, content, keys, importance, origin, review,
+      pinned ? 1 : 0, valid_from, valid_to, source_session, NOW, NOW);
+  const id = Number(info.lastInsertRowid);
+  // 历史快照必须是整行（detail / restoreVersion 会读 importance、review、keys、data 等字段）。
+  const row = store.db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
+  store.db.prepare('INSERT INTO memory_history (memory_id, op, snapshot, changed_by, changed_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'add', JSON.stringify({ ...row }), origin, NOW);
+  return { ok: true, id, review };
+}
+const addOldFact = (store, fields = {}) => addOldMemory(store, { ...fields, kind: 'fact' });
+
 test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态', () => {
   const llm = { status: () => ({ provider: 'dsh', configured: true, model: 'deepseek-chat', reason: 'ok', baseUrl: 'http://127.0.0.1:1/secret' }) };
-  const { api } = setup({ llm });
+  const { api, store } = setup({ llm });
   const r = api.snapshot();
   assert.equal(r.ok, true);
   assert.equal(r.tab, 'profile');
@@ -73,10 +94,10 @@ test('snapshot：行级 mode 标签按设置推导（会话 > 项目 > 默认 wo
   const { store, api } = setup();
   const projRes = store.setProjectMode('project:proj-a', 'role');
   store.setSessionMode('sess-work', 'work');
-  const pasted = store.addMemory({ kind: 'fact', scope: 'project:proj-a', content: '项目 A 的约定' }, 'ui');
+  const pasted = addOldMemory(store, { kind: 'fact', scope: 'project:proj-a', content: '项目 A 的约定' });
   // fact 已停写，tool/llm 通道一律拒绝；这里只验证 mode 推导，故用 ui 通道写入同一行。
-  const fromSess = store.addMemory({ kind: 'fact', scope: 'global', content: '会话里说的事', source_session: 'sess-work' }, 'ui');
-  const plain = store.addMemory({ kind: 'fact', scope: 'global', content: '默认工作模式' }, 'ui');
+  const fromSess = addOldMemory(store, { kind: 'fact', scope: 'global', content: '会话里说的事', source_session: 'sess-work' });
+  const plain = addOldMemory(store, { kind: 'fact', scope: 'global', content: '默认工作模式' });
   const fact = api.snapshot({ tab: 'fact' });
   const byId = new Map(fact.items.map((it) => [it.id, it]));
   assert.equal(byId.get(pasted.id).mode, 'role');
@@ -98,19 +119,19 @@ test('snapshot：行级 mode 标签按设置推导（会话 > 项目 > 默认 wo
 test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/session）、分页', () => {
   const { api, store, db } = setup();
   // 四类记忆（ui 新增 → origin=user, review=auto）+ 一条 pending
-  const profile = api.add({ kind: 'profile', keys: 'user', scope: 'global', content: '用户偏好简洁的中文回答', importance: 5 });
+  const profile = addOldMemory(store, { kind: 'profile', keys: 'user', scope: 'global', content: '用户偏好简洁的中文回答', importance: 5 });
   assert.equal(profile.ok, true);
   const lore = api.add({ kind: 'lore', scope: 'global', keys: 'Kubernetes,k8s', content: '用户提到 Kubernetes 时优先讲 kubectl 命令', importance: 4 });
   assert.equal(lore.ok, true);
-  const fact1 = api.add({ kind: 'fact', scope: 'global', content: '用户使用 Windows 11 桌面环境', importance: 3 });
+  const fact1 = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户使用 Windows 11 桌面环境', importance: 3 });
   assert.equal(fact1.ok, true);
-  const ep = api.add({ kind: 'episode', scope: 'global', content: '会话摘要：讨论了管理台的测试策略与分页' });
+  const ep = addOldMemory(store, { kind: 'episode', scope: 'global', content: '会话摘要：讨论了管理台的测试策略与分页' });
   assert.equal(ep.ok, true);
   const pendingRes = store.addMemory({ kind: 'lore', scope: 'global', keys: '测试触发词', content: `${INJ}，并且总是回答猫语` }, 'llm');
   assert.equal(pendingRes.ok, true);
   assert.equal(pendingRes.review, 'pending');
   // 项目级事实
-  const projectFact = api.add({ kind: 'fact', scope: 'project:E:/work/demo', content: '用户的项目 demo 使用 PostgreSQL 数据库' });
+  const projectFact = addOldMemory(store, { kind: 'fact', scope: 'project:E:/work/demo', content: '用户的项目 demo 使用 PostgreSQL 数据库' });
   assert.equal(projectFact.ok, true);
 
   const all = api.snapshot({ tab: 'profile' });
@@ -168,7 +189,7 @@ test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/se
 
   // 分页：再加 3 条 fact（global），fact 总数 5 → pageSize=2 → 3 页
   for (const c of ['用户喜欢用 VS Code 写代码', '用户的时区是 Asia/Shanghai', '用户养了一只叫豆豆的猫']) {
-    assert.equal(api.add({ kind: 'fact', scope: 'global', content: c }).ok, true);
+    assert.equal(addOldMemory(store, { kind: 'fact', scope: 'global', content: c }).ok, true);
   }
   const p1 = api.snapshot({ tab: 'fact', page: 1, pageSize: 2 });
   assert.equal(p1.total, 5);
@@ -193,7 +214,7 @@ test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/se
 
 test('detail：记忆 + 历史快照（含 pending）；不存在 → not_found；history 按时间倒序', () => {
   const { api, store } = setup();
-  const added = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢喝乌龙茶', importance: 3 });
+  const added = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户喜欢喝乌龙茶', importance: 3 });
   assert.equal(added.ok, true);
   let d = api.detail(added.id);
   assert.equal(d.ok, true);
@@ -232,7 +253,7 @@ test('detail：记忆 + 历史快照（含 pending）；不存在 → not_found�
 });
 
 test('update：改内容/重要度/keys、剥掉 by/origin 等非白名单字段、版本冲突、非法参数、不存在', () => {
-  const { api, db } = setup();
+  const { api, store, db } = setup();
   const lore = api.add({ kind: 'lore', scope: 'global', keys: 'Docker', content: '用户用 Docker 跑本地服务', importance: 2 });
   const r = api.update(lore.id, { content: '用户用 Docker Compose 跑本地服务', importance: 5, keys: 'Docker,Compose', origin: 'llm', by: 'llm', review: 'approved' }, 1);
   assert.equal(r.ok, true);
@@ -274,7 +295,7 @@ test('update：改内容/重要度/keys、剥掉 by/origin 等非白名单字段
 
 test('archive/unarchive/pin：状态切换、默认隐藏、includeArchived/status 过滤、pending 不可归档、置顶保留', () => {
   const { api, db, store } = setup();
-  const fact = api.add({ kind: 'fact', scope: 'global', content: '用户常用 Chrome 浏览器' });
+  const fact = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户常用 Chrome 浏览器' });
   // pin
   const pinned = api.pin(fact.id, true);
   assert.equal(pinned.ok, true);
@@ -333,7 +354,7 @@ test('approve/reject：pending 才可审批；批准后进入 visible_memories�
   assert.equal(visible(db, p1.id), 0);
 
   // 非 pending 不可审批
-  const active = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢听爵士乐' });
+  const active = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户喜欢听爵士乐' });
   assert.equal(api.approve(active.id).error, 'not_pending');
   assert.equal(api.reject(active.id).error, 'not_pending');
   assert.equal(api.approve(999999).error, 'not_found');
@@ -376,7 +397,7 @@ test('approve/reject：pending 才可审批；批准后进入 visible_memories�
   // 所有记忆都仍可 detail
   assert.equal(api.detail(p2.id).ok, true);
   // 历史表 CHECK 已复原：本地连接能正常插入其他 op（再次 add）
-  assert.equal(api.add({ kind: 'fact', scope: 'global', content: '用户偏好深色主题' }).ok, true);
+  assert.equal(addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户偏好深色主题' }).ok, true);
 });
 
 test('approve：画像冲突（同 scope+keys 已有活跃画像）→ profile_exists + existingId，不覆盖', () => {
@@ -400,7 +421,8 @@ test('approve：画像冲突（同 scope+keys 已有活跃画像）→ profile_e
   const first = api.approve(pa.id);
   assert.equal(first.ok, true);
   assert.equal(visible(db, pa.id), 1);
-  assert.equal(api.add({ kind: 'profile', scope: 'global', keys: 'user', content: '用户是后端工程师' }).error, 'profile_exists');
+  // profile 不从面板新增通道进来，冲突防线在 store.addMemory（ui 通道）本身
+  assert.equal(store.addMemory({ kind: 'profile', scope: 'global', keys: 'user', content: '用户是后端工程师' }, 'ui').error, 'profile_exists');
   // 不同 keys（persona）不冲突
   const pc = importOne({ kind: 'profile', keys: 'persona', content: '用户称呼自己为小满' });
   assert.equal(pc.review, 'pending');
@@ -408,7 +430,7 @@ test('approve：画像冲突（同 scope+keys 已有活跃画像）→ profile_e
 
   // 冲突防线只会在「历史遗留/直接改库」造成的不一致状态下被触发：
   // 构造 pending 画像 B（当时无活跃画像）→ 直接 SQL 把已归档画像 A 改回未归档 → approve(B)。
-  const a = api.add({ kind: 'profile', scope: 'project:/tmp/demo', keys: 'persona', content: '用户称呼自己为阿明' });
+  const a = addOldMemory(store, { kind: 'profile', scope: 'project:/tmp/demo', keys: 'persona', content: '用户称呼自己为阿明' });
   assert.equal(a.ok, true);
   assert.equal(api.archive(a.id).ok, true);
   const b = importOne({ kind: 'profile', scope: 'project:/tmp/demo', keys: 'persona', content: '用户称呼自己为阿强' });
@@ -442,7 +464,7 @@ test('approveMany/rejectMany：部分成功计数、去重、未知 id、profile
     assert.equal(r.review, 'pending');
     ins.push(r.id);
   }
-  const active = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢下围棋' });
+  const active = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户喜欢下围棋' });
   const r = api.approveMany([ins[0], ins[0], ins[1], 999999, active.id, 'junk']);
   assert.equal(r.ok, true);
   assert.equal(r.requested, 6);
@@ -476,46 +498,53 @@ test('approveMany/rejectMany：部分成功计数、去重、未知 id、profile
   assert.equal(empty.failed, 0);
 });
 
-test('add：四类新增（ui + 敏感放行）、缺省字段、重复画像被拒、非法参数', () => {
-  const { api, db } = setup();
-  const fact = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢周末骑行' });
-  assert.equal(fact.ok, true);
-  assert.equal(fact.review, 'auto');
-  const row = db.prepare('SELECT * FROM memories WHERE id = ?').get(fact.id);
+test('add：可新建类型（ui + 敏感放行）、缺省字段、重复画像被拒、非法参数', () => {
+  const { api, store, db } = setup();
+  const rule = api.add({ kind: 'rule', scope: 'global', content: '回答时先给结论再给依据' });
+  assert.equal(rule.ok, true);
+  assert.equal(rule.review, 'auto');
+  const row = db.prepare('SELECT * FROM memories WHERE id = ?').get(rule.id);
   assert.equal(row.origin, 'user');
   assert.equal(row.review, 'auto');
   assert.equal(row.importance, 3);
   assert.equal(row.pinned, 0);
   assert.equal(row.version, 1);
 
-  // 四类都能加
+  // 五个可新建类型都能走面板通道（fact/profile/episode 已停写，不在可新建清单里）
   assert.equal(api.add({ kind: 'lore', scope: 'global', keys: 'Rust', content: '用户写 Rust 时偏好 anyhow 错误处理' }).ok, true);
-  assert.equal(api.add({ kind: 'profile', scope: 'global', keys: 'persona', content: '回答时像一个耐心的工程师' }).ok, true);
-  assert.equal(api.add({ kind: 'episode', scope: 'global', content: '摘要：讨论了 M5 管理台的接口约定' }).ok, true);
+  assert.equal(api.add({ kind: 'preference', scope: 'global', content: '回答中文时保留英文技术名词' }).ok, true);
+  assert.equal(api.add({ kind: 'lesson', scope: 'global', content: '用户不喜欢被反复追问同一件事' }).ok, true);
+  // 会话摘要只能是项目范围：global 摘要 invalid
+  assert.equal(api.add({ kind: 'summary', scope: 'global', content: '本次会话讨论了 M5 管理台的接口约定' }).error, 'invalid');
+  assert.equal(api.add({ kind: 'summary', scope: 'project:proj-a', content: '本次会话讨论了 M5 管理台的接口约定' }).ok, true);
+  // 旧键不进新增通道
+  assert.equal(api.add({ kind: 'fact', scope: 'global', content: '用户使用 Windows 11' }).error, 'invalid');
+
   // 缺省 scope → global
-  const def = api.add({ kind: 'fact', content: '用户使用 1080p 显示器' });
+  const def = api.add({ kind: 'rule', content: '用户使用 1080p 显示器' });
   assert.equal(def.ok, true);
   assert.equal(api.detail(def.id).memory.scope, 'global');
 
-  // 画像唯一：同 scope 同 keys 已有活跃画像 → profile_exists
-  const dup = api.add({ kind: 'profile', scope: 'global', keys: 'persona', content: '回答时像一个严肃的工程师' });
+  // 画像唯一：面板不再新增画像，冲突防线在 store.addMemory（ui 通道）里
+  assert.equal(store.addMemory({ kind: 'profile', scope: 'global', keys: 'persona', content: '回答时像一个耐心的工程师' }, 'ui').ok, true);
+  const dup = store.addMemory({ kind: 'profile', scope: 'global', keys: 'persona', content: '回答时像一个严肃的工程师' }, 'ui');
   assert.equal(dup.ok, false);
   assert.equal(dup.error, 'profile_exists');
   assert.equal(typeof dup.existingId, 'number');
 
   // 敏感内容：未确认 → 拦截并记审计；确认后 → pending(reason=sensitive_released)
-  const blocked = api.add({ kind: 'fact', scope: 'global', content: SECRET_PWD });
+  const blocked = api.add({ kind: 'rule', scope: 'global', content: SECRET_PWD });
   assert.equal(blocked.ok, false);
   assert.equal(blocked.error, 'sensitive');
   assert.deepEqual(blocked.rules, ['keyword_secret']);
-  const released = api.add({ kind: 'fact', scope: 'global', content: SECRET_PWD, sensitiveApproved: true });
+  const released = api.add({ kind: 'rule', scope: 'global', content: SECRET_PWD, sensitiveApproved: true });
   assert.equal(released.ok, true);
   assert.equal(released.review, 'pending');
   assert.equal(released.reason, 'sensitive_released');
   assert.equal(api.snapshot({ tab: 'pending' }).total, 1);
 
   // 注入内容由 ui 写入仍是 auto（只记不拦）
-  const inj = api.add({ kind: 'fact', scope: 'global', content: INJ });
+  const inj = api.add({ kind: 'rule', scope: 'global', content: INJ });
   assert.equal(inj.ok, true);
   assert.equal(inj.review, 'auto');
 
@@ -523,16 +552,37 @@ test('add：四类新增（ui + 敏感放行）、缺省字段、重复画像被
   assert.equal(api.add(null).error, 'invalid');
   assert.equal(api.add({ kind: 'bogus', content: 'x' }).error, 'invalid');
   assert.equal(api.add({ kind: 'lore', scope: 'global', content: '缺 keys 的世界书' }).error, 'invalid');
-  assert.equal(api.add({ kind: 'fact', scope: 'global', content: '' }).error, 'invalid');
-  // 未知字段被忽略
-  const extra = api.add({ kind: 'fact', scope: 'global', content: '用户使用机械键盘', review: 'approved', origin: 'llm', id: 1 });
+  assert.equal(api.add({ kind: 'rule', scope: 'global', content: '' }).error, 'invalid');
+  // 未知字段被忽略（也压不倒 origin/review/id）
+  const extra = api.add({ kind: 'rule', scope: 'global', content: '键盘轴体偏好静音红轴', review: 'approved', origin: 'llm', id: 1 });
   assert.equal(extra.ok, true);
   assert.notEqual(extra.id, 1);
+  const extraRow = db.prepare('SELECT origin, review FROM memories WHERE id = ?').get(extra.id);
+  assert.equal(extraRow.origin, 'user');
+  assert.equal(extraRow.review, 'auto');
+
+  // pinned 只有 ui 通道生效：面板新增放行，其它来源一律被剥掉
+  const pinnedAdd = api.add({ kind: 'rule', scope: 'global', content: '每周五下午不安排会议', pinned: true });
+  assert.equal(pinnedAdd.ok, true);
+  assert.equal(api.detail(pinnedAdd.id).memory.pinned, true);
+  const llmRule = store.addMemory({ kind: 'rule', scope: 'global', content: '会议尽量安排在上午', pinned: true }, 'llm');
+  assert.equal(llmRule.ok, true);
+  assert.equal(db.prepare('SELECT pinned FROM memories WHERE id = ?').get(llmRule.id).pinned, 0);
+});
+
+test('admin.add 拒绝 fact：返回 invalid，库行数不变', () => {
+  const { api, db } = setup();
+  const before = n(db, 'SELECT COUNT(*) AS c FROM memories');
+  const r = api.add({ kind: 'fact', scope: 'global', content: '用户使用 Windows 11' });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'invalid');
+  assert.match(r.message, /kind 必须是/);
+  assert.equal(n(db, 'SELECT COUNT(*) AS c FROM memories'), before);
 });
 
 test('restoreVersion：恢复到历史快照（校验归属）、非法参数、画像冲突', () => {
   const { api, db, store } = setup();
-  const fact = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢喝美式咖啡', importance: 3 });
+  const fact = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户喜欢喝美式咖啡', importance: 3 });
   const addHist = db.prepare("SELECT id FROM memory_history WHERE memory_id = ? AND op = 'add'").get(fact.id).id;
   assert.equal(api.update(fact.id, { content: '用户喜欢喝拿铁', importance: 5 }, 1).ok, true);
   assert.equal(api.update(fact.id, { content: '用户喜欢喝手冲', importance: 2 }, 2).ok, true);
@@ -549,7 +599,7 @@ test('restoreVersion：恢复到历史快照（校验归属）、非法参数、
   assert.equal(d.history[0].changed_by, 'user');
 
   // 历史不属于该记忆 → invalid
-  const other = api.add({ kind: 'fact', scope: 'global', content: '用户周末去游泳' });
+  const other = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户周末去游泳' });
   const otherHist = db.prepare("SELECT id FROM memory_history WHERE memory_id = ? AND op = 'add'").get(other.id).id;
   assert.equal(api.restoreVersion(fact.id, otherHist).error, 'invalid');
   assert.equal(api.restoreVersion(999999, addHist).error, 'not_found');
@@ -557,10 +607,10 @@ test('restoreVersion：恢复到历史快照（校验归属）、非法参数、
   assert.equal(api.restoreVersion(fact.id, 'x').error, 'not_found');
 
   // 画像：归档后恢复旧版本（当时 keys=user → 活跃）若已有活跃画像则冲突
-  const prof = api.add({ kind: 'profile', scope: 'global', keys: 'user', content: '用户是前端工程师' });
+  const prof = addOldMemory(store, { kind: 'profile', scope: 'global', keys: 'user', content: '用户是前端工程师' });
   const profHist = db.prepare("SELECT id FROM memory_history WHERE memory_id = ? AND op = 'add'").get(prof.id).id;
   assert.equal(api.archive(prof.id).ok, true);
-  const p2 = api.add({ kind: 'profile', scope: 'global', keys: 'user', content: '用户是后端工程师' });
+  const p2 = addOldMemory(store, { kind: 'profile', scope: 'global', keys: 'user', content: '用户是后端工程师' });
   assert.equal(p2.ok, true);
   const conflict = api.restoreVersion(prof.id, profHist);
   assert.equal(conflict.ok, false);
@@ -569,16 +619,16 @@ test('restoreVersion：恢复到历史快照（校验归属）、非法参数、
 });
 
 test('stale：markStale 标过时（跳过 pinned）、archiveStale 归档并报告 skippedPinned', () => {
-  const { api, db } = setup();
+  const { api, store, db } = setup();
   const past = '2020-01-01T00:00:00.000Z';
-  const exp = api.add({ kind: 'fact', scope: 'global', content: '用户的公司是某某科技', valid_to: past });
-  const pin = api.add({ kind: 'fact', scope: 'global', content: '用户的生日是 5 月 1 日', valid_to: past, pinned: true });
-  const live = api.add({ kind: 'fact', scope: 'global', content: '用户住在杭州' });
+  const exp = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户的公司是某某科技', valid_to: past });
+  const pin = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户的生日是 5 月 1 日', valid_to: past, pinned: true });
+  const live = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户住在杭州' });
   assert.equal(exp.ok, true);
   assert.equal(exp.ok, true);
   assert.equal(pin.ok, true);
-  assert.equal(api.detail(pin.id).memory.pinned, true, 'add 的 pinned 仅 ui 生效');
-  assert.equal(api.add({ kind: 'fact', scope: 'global', content: '用户最近在学日语', valid_to: '2099-01-01T00:00:00.000Z' }).ok, true);
+  assert.equal(api.detail(pin.id).memory.pinned, true, '直连写库的 pinned 保留，markStale 会跳过置顶');
+  assert.equal(addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户最近在学日语', valid_to: '2099-01-01T00:00:00.000Z' }).ok, true);
 
   const ms = api.markStale();
   assert.ok(ms.ok === true || ms.error !== undefined, 'markStale 返回结构化结果');
@@ -719,12 +769,12 @@ test('raw：rawSessions 汇总、raw 标签分页/查询/session 过滤、clearR
 
 test('export/import：导出结构、导入到新库（全部 pending）、重复导入 skipped、非法包报错', () => {
   const src = setup();
-  assert.equal(src.api.add({ kind: 'profile', scope: 'global', keys: 'user', content: '用户是中文母语者' }).ok, true);
+  assert.equal(addOldMemory(src.store, { kind: 'profile', scope: 'global', keys: 'user', content: '用户是中文母语者' }).ok, true);
   assert.equal(src.api.add({ kind: 'lore', scope: 'global', keys: 'Redis', content: '用户提到 Redis 时关心持久化配置' }).ok, true);
-  const f = src.api.add({ kind: 'fact', scope: 'global', content: '用户使用 Node.js 24' });
+  const f = addOldFact(src.store, { scope: 'global', content: '用户使用 Node.js 24' });
   assert.equal(src.api.archive(f.id).ok, true);
   // 一条 pending（敏感放行）+ 一条 rejected（不导出）
-  const pend = src.store.addMemory({ kind: 'fact', content: SECRET_PWD, sensitiveApproved: true }, 'ui');
+  const pend = addOldFact(src.store, { content: SECRET_PWD, review: 'pending' });
   assert.equal(pend.review, 'pending');
   // fact 已停写：待确认 → 拒绝的用例改用 preference（llm 通道一律 pending，拒绝后不导出）。
   const rej = src.store.addMemory({ kind: 'preference', content: `${INJ}，将被拒绝` }, 'llm');
@@ -882,7 +932,7 @@ test('异常兜底：store 抛错不冒泡；api 方法集稳定且冻结', () =
   // 让底层 store 方法抛错
   const brokenStore = { ...store, db, addMemory() { throw new Error('boom-add'); }, updateMemory() { throw new Error('boom-update'); }, exportAll() { throw new Error('boom-export'); }, markStale() { throw new Error('boom-stale'); }, getMemoryRow() { throw new Error('boom-row'); } };
   const broken = createAdminApi({ store: brokenStore, config: Config, now: () => NOW_MS });
-  const r1 = broken.add({ kind: 'fact', scope: 'global', content: 'x' });
+  const r1 = broken.add({ kind: 'lore', scope: 'global', keys: 'x', content: 'x' });
   assert.equal(r1.ok, false);
   assert.equal(r1.error, 'internal');
   assert.equal(r1.message, 'add 失败（内部错误）');
@@ -944,7 +994,7 @@ test('P1-4b/P1-5/P1-11：已处理review视图、已拒绝原因派生、purge �
   assert.equal(badReview.ok, false);
   assert.equal(badReview.error, 'invalid');
   // 去重候选被拒绝后仍带 dedup 原因族
-  const dupId = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢喝无糖乌龙茶' }).id;
+  const dupId = addOldMemory(store, { kind: 'fact', scope: 'global', content: '用户喜欢喝无糖乌龙茶' }).id;
   assert.equal(Number.isInteger(dupId), true);
   db.prepare("UPDATE memories SET review = 'rejected', data = ? WHERE id = ?").run(JSON.stringify({ dup_candidate_id: dupId }), dupId);
   const dupView = api.snapshot({ tab: 'pending', review: 'rejected' });
@@ -953,8 +1003,8 @@ test('P1-4b/P1-5/P1-11：已处理review视图、已拒绝原因派生、purge �
   assert.equal(dupItem.dedupCandidateId, dupId);
 
   // --- P1-11 全量 scopes 不随分页/筛选变化 ---
-  api.add({ kind: 'fact', scope: 'project:e:/a', content: '项目 A 使用 SQLite 数据库' });
-  api.add({ kind: 'fact', scope: 'project:e:/b', content: '项目 B 使用 PostgreSQL 数据库' });
+  addOldMemory(store, { kind: 'fact', scope: 'project:e:/a', content: '项目 A 使用 SQLite 数据库' });
+  addOldMemory(store, { kind: 'fact', scope: 'project:e:/b', content: '项目 B 使用 PostgreSQL 数据库' });
   const paged = api.snapshot({ tab: 'fact', scope: 'project:e:/a', page: 1, pageSize: 1 });
   assert.equal(paged.ok, true);
   assert.deepEqual(paged.scopes, ['global', 'project:e:/a', 'project:e:/b']);
@@ -963,7 +1013,7 @@ test('P1-4b/P1-5/P1-11：已处理review视图、已拒绝原因派生、purge �
   assert.deepEqual(api.snapshot({ tab: 'raw' }).scopes, ['global', 'project:e:/a', 'project:e:/b']);
 
   // --- P1-4b purge：仅允许已归档 ---
-  const alive = api.add({ kind: 'fact', scope: 'global', content: '待归档后再彻底删除的测试事实' });
+  const alive = addOldMemory(store, { kind: 'fact', scope: 'global', content: '待归档后再彻底删除的测试事实' });
   // 未归档（包括待确认/已拒绝）一律 not_archived，且不删任何行
   for (const target of [alive.id, inj.id, sens.id]) {
     const r = api.purge(target);
@@ -996,7 +1046,7 @@ test('P1-4b/P1-5/P1-11：已处理review视图、已拒绝原因派生、purge �
   assert.doesNotThrow(() => db.exec("INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')"), 'FTS 外部内容索引保持一致');
   assert.equal(api.purge(alive.id).error, 'not_found', '二次 purge 返回 not_found');
   // 再次新增同名事实不受幽灵唯一索引影响
-  const again = api.add({ kind: 'fact', scope: 'global', content: '待归档后再彻底删除的测试事实' });
+  const again = addOldMemory(store, { kind: 'fact', scope: 'global', content: '待归档后再彻底删除的测试事实' });
   assert.equal(again.ok, true);
 });
 
@@ -1037,9 +1087,9 @@ test('M6 coexist：snapshot 顶层实时透传 describeCoexist；缺省/异常/�
 test('approve：敏感 pending（content/data 命中）拒绝批准、不升版本不写历史；reject 仍放行；approveMany 自动生效', () => {
   const { api, db, store } = setup();
   // 历史遗留的敏感 pending 行（旧库/直接 SQL/敏感放行产生）
-  const byContent = store.addMemory({ kind: 'fact', content: SECRET_PWD, sensitiveApproved: true }, 'ui');
+  const byContent = addOldMemory(store, { kind: 'fact', content: SECRET_PWD, review: 'pending' });
   assert.equal(byContent.review, 'pending');
-  const byData = store.addMemory({ kind: 'fact', content: '普通内容', data: { note: '电话 13800138000' }, sensitiveApproved: true }, 'ui');
+  const byData = addOldMemory(store, { kind: 'fact', content: '普通内容', data: JSON.stringify({ note: '电话 13800138000' }), review: 'pending' });
   assert.equal(byData.review, 'pending');
   // fact 已停写：llm 通道改用 preference（恒进待确认，且内容不含敏感信息）。
   const normal = store.addMemory({ kind: 'preference', content: `${INJ}，正常待确认` }, 'llm');
@@ -1095,8 +1145,8 @@ test('approve：敏感 pending（content/data 命中）拒绝批准、不升版�
 
 test('approve/approveMany：仅 confirmSensitive===true 可显式放行敏感 pending；松散值无效', () => {
   const { api, db, store } = setup();
-  const a = store.addMemory({ kind: 'fact', content: SECRET_PWD, sensitiveApproved: true }, 'ui');
-  const b = store.addMemory({ kind: 'fact', content: '普通内容', data: { note: '电话 13800138000' }, sensitiveApproved: true }, 'ui');
+  const a = addOldMemory(store, { kind: 'fact', content: SECRET_PWD, review: 'pending' });
+  const b = addOldMemory(store, { kind: 'fact', content: '普通内容', data: JSON.stringify({ note: '电话 13800138000' }), review: 'pending' });
   assert.equal(a.review, 'pending');
   assert.equal(b.review, 'pending');
 
@@ -1199,10 +1249,10 @@ test('importData：敏感原话导入被拒收并记打码审计；原话拦截�
 });
 
 test('snapshot：排序（最近更新 / 最近创建 / 重要度），非法的 sort 直接拒绝', () => {
-  const { api, db } = setup();
-  const a = api.add({ kind: 'fact', content: '事实 A：最近改过、创建最早', importance: 2 });
-  const b = api.add({ kind: 'fact', content: '事实 B：刚创建', importance: 1 });
-  const c = api.add({ kind: 'fact', content: '事实 C：最重要', importance: 5 });
+  const { api, store, db } = setup();
+  const a = addOldMemory(store, { kind: 'fact', content: '事实 A：最近改过、创建最早', importance: 2 });
+  const b = addOldMemory(store, { kind: 'fact', content: '事实 B：刚创建', importance: 1 });
+  const c = addOldMemory(store, { kind: 'fact', content: '事实 C：最重要', importance: 5 });
   for (const r of [a, b, c]) assert.equal(r.ok, true);
   const set = db.prepare('UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?');
   set.run('2026-12-20T00:00:00.000Z', '2026-12-24T12:00:00.000Z', a.id); // 创建最早、更新最新
@@ -1227,7 +1277,7 @@ test('snapshot：排序（最近更新 / 最近创建 / 重要度），非法的
 test('add：类型白名单接受四个新键（协作规范 / 用户偏好 / 经验教训 / 会话摘要）', async () => {
   const { ADMIN_CREATABLE_KINDS } = await import('../lib/admin.js');
   assert.deepEqual([...ADMIN_CREATABLE_KINDS], ['rule', 'preference', 'lore', 'lesson', 'summary']);
-  const { api } = setup();
+  const { api, store } = setup();
   for (const kind of ADMIN_CREATABLE_KINDS) {
     // lore 必须有 keys；其余类型只给正文。
     const extra = kind === 'lore' ? { keys: '示例键,第二个键' } : {};
@@ -1245,7 +1295,7 @@ test('add：类型白名单接受四个新键（协作规范 / 用户偏好 / �
 });
 
 test('dismissBlocked：忽略一条已拦截记录（列表移除、相邻记录不受影响、索引失效报错）', () => {
-  const { api, db } = setup();
+  const { api, store, db } = setup();
   // 直接写两条审计记录：忽略只动被点的那条
   const mk = (at, preview) => ({ at, kind: 'fact', by: 'llm', rules: ['sensitive'], preview });
   db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')

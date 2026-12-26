@@ -23,6 +23,15 @@ function makeApi(opts = {}) {
   return { api, store, db };
 }
 
+// A7：新增通道不再接受 fact，旧 fact 行只能直连写库造数据（夹具专用）。
+const LEGACY_INSERT_FACT = `INSERT INTO memories (kind, scope, mode, norm_content, content, data, index_body, keys,
+  importance, origin, review, stale, archived, pinned, source_session, created_at, updated_at, access_count, version)
+  VALUES ('fact', ?, 'work', ?, ?, '{}', ?, '', 3, 'user', 'auto', 0, 0, 0, '', ?, ?, 0, 1)`;
+function addOldFactRow(db, content, scope = 'global') {
+  const at = '2026-12-25T02:00:00.000Z';
+  return Number(db.prepare(LEGACY_INSERT_FACT).run(scope, content, content, content, at, at).lastInsertRowid);
+}
+
 /** 假 IncomingMessage：Readable 带上 method/url/headers/socket.remoteAddress。 */
 function fakeReq({ method = 'GET', url = PANEL_PATH, host = HOST, remote = '127.0.0.1', headers = {}, body, chunks } = {}) {
   const h = { host, ...headers };
@@ -88,8 +97,8 @@ test('地址/主机/Origin 判定：只放行回环', () => {
 // ---------------------------------------------------------------- GET /panel
 
 test('GET /panel：回环请求 200、统一响应头、snapshot 形状；id= 走 detail', async () => {
-  const { api, store } = makeApi();
-  const r0 = api.add({ kind: 'fact', scope: 'global', content: '用户喜欢喝乌龙茶' });
+  const { api, store, db } = makeApi();
+  const r0 = { ok: true, id: addOldFactRow(db, '用户喜欢喝乌龙茶') };
   assert.equal(r0.ok, true);
   store.addMemory({ kind: 'lore', keys: 'K', content: SECRET_PWD }, 'llm'); // → 已拦截
   const handler = createAdminHandler(api);
@@ -278,7 +287,7 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
   const handler = createAdminHandler(api);
 
   // add：传 by:'llm' + review:'approved' 企图绕过 → 实际按 ui 入库（review 由 store 决定）
-  const add = await post(handler, { action: 'add', by: 'llm', input: { kind: 'fact', scope: 'global', content: '用户住在杭州', keys: 'city' } });
+  const add = await post(handler, { action: 'add', by: 'llm', input: { kind: 'rule', scope: 'global', content: '用户住在杭州' } });
   assert.equal(add.statusCode, 200);
   assert.equal(add.json().ok, true);
   const id = add.json().id;
@@ -290,7 +299,7 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
   assert.equal(db.prepare("SELECT COUNT(*) AS c FROM memory_history WHERE memory_id = ? AND changed_by = 'llm'").get(id).c, 0);
 
   // snapshot → detail → update → pin → archive → unarchive
-  const snap = await post(handler, { action: 'snapshot', tab: 'fact' });
+  const snap = await post(handler, { action: 'snapshot', tab: 'rule' });
   assert.equal(snap.json().items.length, 1);
   const detail = await post(handler, { action: 'detail', id });
   assert.equal(detail.json().memory.content, '用户住在杭州');
@@ -315,10 +324,10 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
   assert.equal((await post(handler, { action: 'archive', id: 9999 })).statusCode, 404);
 
   // 待确认 → approve / reject（ui 新增敏感内容需显式 sensitiveApproved:true，否则 store 返回 sensitive）
-  const rawAddSensitive = await post(handler, { action: 'add', input: { kind: 'fact', scope: 'global', content: '我的密码是 hunter3' } });
+  const rawAddSensitive = await post(handler, { action: 'add', input: { kind: 'rule', scope: 'global', content: '我的密码是 hunter3' } });
   assert.equal(rawAddSensitive.statusCode, 400);
   assert.equal(rawAddSensitive.json().error, 'sensitive');
-  const p1 = api.add({ kind: 'fact', scope: 'global', content: '我的密码是 hunter3', sensitiveApproved: true });
+  const p1 = api.add({ kind: 'rule', scope: 'global', content: '我的密码是 hunter3', sensitiveApproved: true });
   assert.equal(p1.ok, true);
   assert.equal(p1.review, 'pending');
   const ap = await post(handler, { action: 'approve', id: p1.id });
@@ -330,7 +339,7 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
   const apOk = await post(handler, { action: 'approve', id: p1.id, confirmSensitive: true });
   assert.equal(apOk.statusCode, 200);
   assert.equal(apOk.json().review, 'approved');
-  const pReject = api.add({ kind: 'fact', scope: 'global', content: '我的密码是 hunter4', sensitiveApproved: true });
+  const pReject = api.add({ kind: 'rule', scope: 'global', content: '我的密码是 hunter4', sensitiveApproved: true });
   const rj = await post(handler, { action: 'reject', id: pReject.id });
   assert.equal(rj.statusCode, 200);
   assert.equal(rj.json().review, 'rejected');
@@ -350,7 +359,7 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
   // approveMany：无确认时敏感 pending 逐条被拒；confirmSensitive:true 后显式批量放行
   const pend = [];
   for (const c of ['我的 token 是 aaaa1111', '我的 token 是 bbbb2222']) {
-    const r = api.add({ kind: 'fact', scope: 'global', content: c, sensitiveApproved: true });
+    const r = api.add({ kind: 'rule', scope: 'global', content: c, sensitiveApproved: true });
     assert.equal(r.ok, true);
     assert.equal(r.review, 'pending');
     pend.push(r.id);
@@ -591,7 +600,7 @@ test('真实回环 HTTP：fetch GET /panel 200 + POST 跨站 403 + POST 同源 a
     assert.equal((await r2.json()).error, 'forbidden');
 
     // 同源 Origin → 200 写入
-    const r3 = await fetch(`${base}${ACTION_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: 'add', input: { kind: 'fact', scope: 'global', content: '真实服务器写入' } }) });
+    const r3 = await fetch(`${base}${ACTION_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: 'add', input: { kind: 'rule', scope: 'global', content: '真实服务器写入' } }) });
     assert.equal(r3.status, 200);
     const j3 = await r3.json();
     assert.equal(j3.ok, true);
