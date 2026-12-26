@@ -19,8 +19,9 @@ function setup() {
 
 test('模式隔离：work 与 role 记忆互不可见，默认 work；AI 检索按模式过滤', () => {
   const { db, store } = setup();
-  const w = store.addMemory({ kind: 'fact', content: '工作安排周三开评审会', importance: 3, mode: 'work', scope: PROJ }, 'llm');
-  const r = store.addMemory({ kind: 'fact', content: '周末想一起去西湖边喝茶', importance: 3, mode: 'role', scope: PROJ }, 'llm');
+  // fact 已停写：llm 通道改用五类里能自动生效的 rule / lesson，模式隔离语义不变。
+  const w = store.addMemory({ kind: 'rule', content: '工作安排周三开评审会', importance: 3, mode: 'work', scope: PROJ }, 'llm');
+  const r = store.addMemory({ kind: 'lesson', content: '周末想一起去西湖边喝茶', importance: 3, mode: 'role', scope: PROJ }, 'llm');
   assert.equal(w.ok, true, JSON.stringify(w));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(store.getMemoryRow(w.id).mode, 'work');
@@ -59,7 +60,8 @@ test('模式层级：会话级临时切换 > 项目设置 > 全局默认 work；
 
 test('旧库 v3 迁移回填：既有 memories/raw/jobs 默认 work，norm_content 与 visible_memories 暴露 mode', () => {
   const { db, store } = setup();
-  const a = store.addMemory({ kind: 'fact', content: '旧数据默认工作模式', importance: 3 }, 'llm');
+  // fact 已停写：这里只验证缺省 mode/norm_content 的回填，用 rule 写入即可。
+  const a = store.addMemory({ kind: 'rule', content: '旧数据默认工作模式', importance: 3 }, 'llm');
   assert.equal(a.ok, true, JSON.stringify(a));
   const row = db.prepare('SELECT mode, norm_content FROM memories WHERE id = ?').get(a.id);
   assert.equal(row.mode, 'work');
@@ -130,8 +132,9 @@ test('捕获按模式：带 mode 的原话入 raw；episode 仅 work 生成，ro
 
 test('工具层跟随会话模式：项目 role 时只搜角色记忆，会话切回 work 后只搜工作记忆；memory_add 按当前模式落库', async () => {
   const { db, store } = setup();
-  store.addMemory({ kind: 'fact', content: '项目评审会周三下午三点', importance: 3, mode: 'work', scope: PROJ }, 'llm');
-  store.addMemory({ kind: 'fact', content: '周三下午想一起去散步喝茶', importance: 3, mode: 'role', scope: PROJ }, 'llm');
+  // fact 已停写：工具层检索/新增的用例改用 rule（work）与 lesson（role），模式过滤语义不变。
+  store.addMemory({ kind: 'rule', content: '项目评审会周三下午三点', importance: 3, mode: 'work', scope: PROJ }, 'llm');
+  store.addMemory({ kind: 'lesson', content: '周三下午想一起去散步喝茶', importance: 3, mode: 'role', scope: PROJ }, 'llm');
   store.setProjectMode(PROJ, 'role', 'ui');
   const { createToolDefinitions, buildToolNames } = await import('../lib/tools.js');
   const defs = createToolDefinitions({ store, config: Config, scope: PROJ });
@@ -148,7 +151,7 @@ test('工具层跟随会话模式：项目 role 时只搜角色记忆，会话�
   assert.equal(r2.ok, true, JSON.stringify(r2));
   assert.ok(r2.results.some((x) => String(x.content ?? x.preview ?? '').includes('评审会')));
   assert.ok(!r2.results.some((x) => String(x.content ?? x.preview ?? '').includes('散步')));
-  const added = await add.execute({ kind: 'fact', content: '周四晚上准备演示材料' }, exec);
+  const added = await add.execute({ kind: 'rule', content: '周四晚上准备演示材料' }, exec);
   assert.equal(added.ok, true, JSON.stringify(added));
   const row = store.getMemoryRow(added.id ?? added.memory?.id ?? added.result?.id);
   assert.equal(row.mode, 'work');
@@ -160,8 +163,9 @@ test('R1 旧数据迁移：cutoff 前的进展摘要和点名的日志型 fact �
   const job = store.enqueueJob({ sessionId: 's-legacy', from: 0, to: 0, now: NOW, mode: 'work' });
   const ep = store.addEpisode({ jobId: job.id, sessionId: 's-legacy', content: '助手完成旧任务并汇报进展', title: '旧进展', data: {} }, 'llm');
   assert.equal(ep.ok, true, JSON.stringify(ep));
-  const factLog = store.addMemory({ kind: 'fact', content: '助手完成旧审计并输出报告', importance: 3, scope: 'global', mode: 'work' }, 'llm');
-  const factKeep = store.addMemory({ kind: 'fact', content: '用户要求对外发布前先取得同意', importance: 4, scope: 'global', mode: 'work' }, 'llm');
+  // 这两条是迁移前的历史 fact 行（fact 已停写，llm 通道拒绝），用 ui 通道写入同一批旧数据。
+  const factLog = store.addMemory({ kind: 'fact', content: '助手完成旧审计并输出报告', importance: 3, scope: 'global', mode: 'work' }, 'ui');
+  const factKeep = store.addMemory({ kind: 'fact', content: '用户要求对外发布前先取得同意', importance: 4, scope: 'global', mode: 'work' }, 'ui');
   assert.equal(factLog.ok, true, JSON.stringify(factLog));
   assert.equal(factKeep.ok, true, JSON.stringify(factKeep));
   const r = store.archiveLegacyWorkLogs({ cutoff: '2030-01-01T00:00:00.000Z', factIds: [factLog.id] });

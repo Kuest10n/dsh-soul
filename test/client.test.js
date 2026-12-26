@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 653, 'exact key count: … + v6 config-path/scope-label keys');
+  assert.equal(zk.length, 654, 'exact key count: … + v6 config-path/scope-label keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -1338,6 +1338,16 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'no keys field, no scope input');
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'scope is not a text input');
   assert.ok(textOf(factAddDlg).includes(tr('form.add.noteShort')));
+
+  // A6：类型不是协作规范时不能选全局——保存禁用 + 琥珀提示；协作规范可选全局
+  const blockedSave = findAll(addDlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
+  assert.equal(blockedSave.props.disabled, true, 'lore + 全局 → 保存禁用');
+  assert.ok(textOf(addDlg).includes(tr('form.scopeGlobalBlocked')), '显示全局受限提示');
+  assert.ok(findByClass(addDlg, 'ds-soul-form__hint--warn').length >= 1, '提示用警示色');
+  const ruleAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'rule' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
+  const ruleSave = findAll(ruleAddDlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
+  assert.equal(ruleSave.props.disabled, false, 'rule + 全局 → 可保存');
+  assert.ok(textOf(ruleAddDlg).includes(tr('form.scopeSingle')), '非受限时显示普通提示');
 
   // release modal: masked preview, content/kind/keys fields, note
   const relForm = { content: '', kind: 'fact', keys: '' };

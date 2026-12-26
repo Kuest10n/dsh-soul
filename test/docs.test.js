@@ -29,7 +29,8 @@ test('docs: 客户端类型列表等于服务端可新建白名单，且是服�
   const pick = (src, re) => re.exec(src)[1].match(/'([a-z_]+)'/g).map((x) => x.slice(1, -1));
   const clientList = pick(api, /var MEMORY_KINDS = \[([^\]]*)\]/);
   const serverList = pick(admin, /export const ADMIN_KINDS = Object\.freeze\(\[([^\]]*)\]\)/);
-  const creatable = pick(admin, /export const ADMIN_CREATABLE_KINDS = Object\.freeze\(\[([^\]]*)\]\)/);
+  const kinds = read('lib/memory-kinds.js');
+  const creatable = pick(kinds, /export const MEMORY_WRITE_KINDS = Object\.freeze\(\[([^\]]*)\]\)/);
   // 客户端只暴露五个新类型；服务端可新建白名单与它一致
   assert.deepEqual(clientList, ['rule', 'preference', 'lore', 'lesson', 'summary']);
   assert.deepEqual(creatable, clientList);

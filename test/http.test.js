@@ -421,7 +421,7 @@ test('POST /action：dispatch 各动作；客户端 by 被忽略（写身份恒�
 
   // 已拦截放行：releaseBlocked 走白名单
   const { api: api4, store: store4 } = makeApi();
-  store4.addMemory({ kind: 'fact', content: SECRET_PWD }, 'llm');
+  store4.addMemory({ kind: 'fact', content: SECRET_PWD }, 'ui');
   const h4 = createAdminHandler(api4);
   // 未提供全文 → 400 content_unavailable（审计条目保留）
   const relMissing = await post(h4, { action: 'releaseBlocked', index: 0 });

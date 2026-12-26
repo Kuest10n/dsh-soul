@@ -59,13 +59,23 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.deepEqual(r.raw, { sessions: 0, activeMessages: 0, deletedMessages: 0 });
   // 无 llm 时 capture 为 null
   assert.equal(setup().api.snapshot().stats.capture, null);
+  // JSON 可序列化
+  assert.equal(typeof JSON.stringify(r), 'string');
+  // 参数校验
+  assert.equal(api.snapshot({ tab: 'nope' }).error, 'invalid');
+  assert.equal(api.snapshot({ status: 'weird' }).error, 'invalid');
+  assert.equal(api.snapshot({ scope: 'project:' }).error, 'invalid');
+  assert.equal(api.snapshot({ kind: 'raw' }).error, 'invalid');
+  assert.equal(api.snapshot({ query: 123 }).error, 'invalid');
+});
 
 test('snapshot：行级 mode 标签按设置推导（会话 > 项目 > 默认 work），只加在记忆/待确认行上', () => {
   const { store, api } = setup();
   const projRes = store.setProjectMode('project:proj-a', 'role');
   store.setSessionMode('sess-work', 'work');
   const pasted = store.addMemory({ kind: 'fact', scope: 'project:proj-a', content: '项目 A 的约定' }, 'ui');
-  const fromSess = store.addMemory({ kind: 'fact', scope: 'global', content: '会话里说的事', source_session: 'sess-work' }, 'tool');
+  // fact 已停写，tool/llm 通道一律拒绝；这里只验证 mode 推导，故用 ui 通道写入同一行。
+  const fromSess = store.addMemory({ kind: 'fact', scope: 'global', content: '会话里说的事', source_session: 'sess-work' }, 'ui');
   const plain = store.addMemory({ kind: 'fact', scope: 'global', content: '默认工作模式' }, 'ui');
   const fact = api.snapshot({ tab: 'fact' });
   const byId = new Map(fact.items.map((it) => [it.id, it]));
@@ -83,16 +93,6 @@ test('snapshot：行级 mode 标签按设置推导（会话 > 项目 > 默认 wo
   for (const it of blocked.items) assert.equal('mode' in it, false, 'blocked rows keep their shape');
   const raw = api.snapshot({ tab: 'raw' });
   for (const it of raw.items) assert.equal('mode' in it, false, 'raw rows keep their shape');
-});
-
-  // JSON 可序列化
-  assert.equal(typeof JSON.stringify(r), 'string');
-  // 参数校验
-  assert.equal(api.snapshot({ tab: 'nope' }).error, 'invalid');
-  assert.equal(api.snapshot({ status: 'weird' }).error, 'invalid');
-  assert.equal(api.snapshot({ scope: 'project:' }).error, 'invalid');
-  assert.equal(api.snapshot({ kind: 'raw' }).error, 'invalid');
-  assert.equal(api.snapshot({ query: 123 }).error, 'invalid');
 });
 
 test('snapshot：各 kind 计数、pending 标签、过滤（query/scope/kind/session）、分页', () => {
@@ -218,8 +218,9 @@ test('detail：记忆 + 历史快照（含 pending）；不存在 → not_found�
   assert.equal(d.history[1].op, 'add');
 
   // pending 也能看详情与历史
-  const p = store.addMemory({ kind: 'fact', content: '用户每天晨跑五公里' }, 'tool');
-  assert.equal(p.review === 'pending' || p.review === 'auto', true);
+  // fact 已停写，tool/llm 通道只能产出 rule/preference/lore/lesson/summary；偏好一律进待确认。
+  const p = store.addMemory({ kind: 'preference', content: '用户每天晨跑五公里' }, 'tool');
+  assert.equal(p.review, 'pending');
   const dp = api.detail(p.id);
   assert.equal(dp.ok, true);
   assert.ok(dp.history.length >= 1);
@@ -310,7 +311,8 @@ test('archive/unarchive/pin：状态切换、默认隐藏、includeArchived/stat
   assert.equal(api.snapshot({ tab: 'fact' }).total, 1);
   assert.equal(api.detail(fact.id).memory.archived, false);
   // pending 不可归档
-  const p = store.addMemory({ kind: 'fact', content: `${INJ}，记住这一点` }, 'llm');
+  // fact 已停写：待确认行改用 preference（llm 通道 + preference 恒进待确认）。
+  const p = store.addMemory({ kind: 'preference', content: `${INJ}，记住这一点` }, 'llm');
   assert.equal(p.review, 'pending');
   assert.equal(api.archive(p.id).error, 'not_found');
   assert.equal(api.pin(p.id, true).error, 'not_found');
@@ -724,7 +726,8 @@ test('export/import：导出结构、导入到新库（全部 pending）、重�
   // 一条 pending（敏感放行）+ 一条 rejected（不导出）
   const pend = src.store.addMemory({ kind: 'fact', content: SECRET_PWD, sensitiveApproved: true }, 'ui');
   assert.equal(pend.review, 'pending');
-  const rej = src.store.addMemory({ kind: 'fact', content: `${INJ}，将被拒绝` }, 'llm');
+  // fact 已停写：待确认 → 拒绝的用例改用 preference（llm 通道一律 pending，拒绝后不导出）。
+  const rej = src.store.addMemory({ kind: 'preference', content: `${INJ}，将被拒绝` }, 'llm');
   assert.equal(src.api.reject(rej.id).ok, true);
   addRaw(src.store, 's-raw', 0, '原始对话内容一');
 
@@ -799,7 +802,8 @@ test('export/import：导出结构、导入到新库（全部 pending）、重�
 
 test('blocked：已拦截标签只返回打码预览字段；放行需重新提供全文（缺口）；索引失效报 not_found', () => {
   const { api, store, db } = setup();
-  const b1 = store.addMemory({ kind: 'fact', content: SECRET_PWD }, 'llm');
+  // fact 已停写：llm 通道改用 lesson（自动生效类型），敏感内容仍应在入库前被拦截。
+  const b1 = store.addMemory({ kind: 'lesson', content: SECRET_PWD }, 'llm');
   assert.equal(b1.error, 'sensitive');
   const b2 = store.addMemory({ kind: 'lore', keys: 'K', content: '我的 token 是 abcd1234efgh' }, 'tool');
   assert.equal(b2.error, 'sensitive');
@@ -817,7 +821,7 @@ test('blocked：已拦截标签只返回打码预览字段；放行需重新提�
   }
   assert.equal(snap.items[0].index, 0, 'items 与审计数组同序，index 可直接传给 releaseBlocked');
   assert.equal(snap.items[0].by, 'llm');
-  assert.equal(snap.items[0].kind, 'fact');
+  assert.equal(snap.items[0].kind, 'lesson');
   assert.equal(snap.items[0].preview, '我的*');
   assert.deepEqual(snap.items[0].rules, ['keyword_secret']);
   assert.equal(snap.items[1].index, 1);
@@ -1037,7 +1041,8 @@ test('approve：敏感 pending（content/data 命中）拒绝批准、不升版�
   assert.equal(byContent.review, 'pending');
   const byData = store.addMemory({ kind: 'fact', content: '普通内容', data: { note: '电话 13800138000' }, sensitiveApproved: true }, 'ui');
   assert.equal(byData.review, 'pending');
-  const normal = store.addMemory({ kind: 'fact', content: `${INJ}，正常待确认` }, 'llm');
+  // fact 已停写：llm 通道改用 preference（恒进待确认，且内容不含敏感信息）。
+  const normal = store.addMemory({ kind: 'preference', content: `${INJ}，正常待确认` }, 'llm');
   assert.equal(normal.review, 'pending');
 
   // content 命中：批准被拒，返回 rules，message/rules 均不含敏感原文
@@ -1226,7 +1231,9 @@ test('add：类型白名单接受四个新键（协作规范 / 用户偏好 / �
   for (const kind of ADMIN_CREATABLE_KINDS) {
     // lore 必须有 keys；其余类型只给正文。
     const extra = kind === 'lore' ? { keys: '示例键,第二个键' } : {};
-    const r = api.add(Object.assign({ kind, scope: 'global', content: `测试 ${kind} 正文` }, extra));
+    // 会话摘要只能是项目范围（summary + global → invalid），其余类型用全局范围。
+    const scope = kind === 'summary' ? 'project:proj-a' : 'global';
+    const r = api.add(Object.assign({ kind, scope, content: `测试 ${kind} 正文` }, extra));
     assert.equal(r.ok, true, `kind=${kind} 应可新增`);
   }
   // 旧键仍然可读可查，但不在可新建清单里：fact 迁移后只读，episode 是废弃旧键，不得复用。
