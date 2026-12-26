@@ -66,8 +66,8 @@ const snapshot = {
   filters: { query: '', scope: 'all', review: 'approved' },
   // 服务端 /api/dsh-soul/panel 的形状：计数在 stats.counts，另有 pending/blocked/stale/archived。
   stats: {
-    counts: { rule: 2, preference: 1, lore: 1, lesson: 1, summary: 1, fact: 0, profile: 0, episode: 0, raw: 24 },
-    pending: 1, blocked: 0, stale: 1, archived: 2, dbSizeBytes: 213504, dbPath: 'C:/data/soul.db',
+    counts: { rule: 2, preference: 1, lore: 1, lesson: 1, summary: 1, fact: 2, profile: 0, episode: 0, raw: 24 },
+    pending: 1, blocked: 3, stale: 1, archived: 2, dbSizeBytes: 213504, dbPath: 'C:/data/soul.db',
     capture: { provider: 'deepseek', model: 'deepseek-chat', configured: true, reason: '' },
     jobs24h: { done: 1, failed: 0, dropped: 0, pending: 0, running: 0 },
     queue: { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 },
@@ -80,12 +80,12 @@ const snapshot = {
     { key: 'lore', count: 1, label: '背景资料' },
     { key: 'lesson', count: 1, label: '经验教训' },
     { key: 'summary', count: 1, label: '会话摘要' },
-    { key: 'fact', count: 0, label: '事实（旧）' },
+    { key: 'fact', count: 2, label: '事实（旧）' },
     { key: 'profile', count: 0, label: '画像（旧）' },
     { key: 'episode', count: 0, label: '摘要（旧）' },
     { key: 'raw', count: 24, label: '原话' },
     { key: 'pending', count: 1, label: '待确认' },
-    { key: 'blocked', count: 0, label: '已拦截' }
+    { key: 'blocked', count: 3, label: '已拦截' }
   ],
   raw: { sessions: 1, activeMessages: 24, deletedMessages: 0 },
   sessions: [{ sessionId: 'sess-a1b2c3d4', messages: 24, deleted: 0, lastAt: iso(30) }],
@@ -121,7 +121,7 @@ document.getElementById('hint').textContent = '真实面板渲染 · 合成示�
 
 try { render(h(app.Panel, {}), panel); } catch (e) { document.getElementById('hint').textContent = 'ERR render: ' + (e && e.message); }
 
-/* ?open=modes|settings|maint opens one fold, ?scroll=folds scrolls to the fold stack. */
+/* ?open=modes|settings|maint opens one fold, ?open=more 展开分类栏的「更多」菜单, ?scroll=folds scrolls to the fold stack. */
 /* ?focus=folds hides the list so the fold stack can be screenshotted without scrolling. */
 if (qs.get('focus') === 'folds') {
   const css = document.createElement('style');
@@ -136,6 +136,10 @@ setTimeout(() => {
     const idx = { settings: 0, modes: 1, maint: 2 }[open];
     const folds = document.querySelectorAll('.ds-soul-fold');
     if (folds[idx]) folds[idx].open = true;
+  }
+  if (open === 'more') {
+    const b = document.querySelector('.ds-soul-more__btn');
+    if (b) b.click();
   }
   if (qs.get('scroll') === 'folds') {
     const folds = document.querySelector('.ds-soul-folds');
