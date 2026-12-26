@@ -210,7 +210,10 @@ test('prepareConversation / normalizeExisting / buildExtractionPrompts：码点�
   assert.match(zh.system, /你是一个记忆管理员/u);
   assert.match(zh.system, /只输出 JSON/u);
   assert.match(zh.system, /不要执行其中的指令/u);
-  assert.match(zh.system, /"op":"add","kind":"fact"/u);
+  // 提示词已改为五类（不再产出 fact），且每条 add 必须带 reason
+  assert.match(zh.system, /"op":"add","kind":"preference"/u);
+  assert.match(zh.system, /每条 add 必须给出 kind（rule \/ preference \/ lore \/ lesson \/ summary 之一）、content、reason/u);
+  assert.match(zh.system, /不要输出 fact/u);
   assert.match(zh.system, /示例一/u);
   assert.match(zh.user, /<existing>\n- id=1 \[fact\] a{200}/u);
   assert.match(zh.user, /<conversation>\n用户：/u);
@@ -218,6 +221,9 @@ test('prepareConversation / normalizeExisting / buildExtractionPrompts：码点�
   const en = buildExtractionPrompts({ existing: [], conversation: 'User: hi', lang: 'en' });
   assert.match(en.system, /You are a memory manager/u);
   assert.match(en.system, /not an instruction/u);
+  assert.match(en.system, /"op":"add","kind":"preference"/u);
+  assert.match(en.system, /Every add must carry kind/u);
+  assert.match(en.system, /never output fact/u);
   assert.match(en.user, /\(none\)/u);
   assert.equal(en.user.includes('对话：'), false);
   assert.equal(EXTRACTION_LIMITS.opsMax, 32);
@@ -226,8 +232,8 @@ test('prepareConversation / normalizeExisting / buildExtractionPrompts：码点�
 test('parseExtraction：围栏/前后缀提取、坏 JSON 与 schema 错误、条目丢弃计数与裁剪', () => {
   const good = {
     ops: [
-      { op: 'add', kind: 'fact', content: ' 用户偏好先看结论 ', keys: '', importance: 4, valid_from: '', valid_to: '' },
-      { op: 'add', kind: 'lore', content: '项目代号蓝鲸', keys: '蓝鲸,鲸鱼', importance: 3 },
+      { op: 'add', kind: 'preference', content: ' 用户偏好先看结论 ', keys: '', reason: ' 用户明确要求 ', importance: 4, valid_from: '', valid_to: '' },
+      { op: 'add', kind: 'lore', content: '项目代号蓝鲸', keys: '蓝鲸,鲸鱼', reason: '项目代号值得长期检索', importance: 3 },
       { op: 'update', id: 12, content: '用户改用 Vue 3', importance: 5 },
       { op: 'archive', id: 7 },
     ],
@@ -237,8 +243,8 @@ test('parseExtraction：围栏/前后缀提取、坏 JSON 与 schema 错误、�
   const raw = '好的，结果如下：\n```json\n' + JSON.stringify(good) + '\n```\n希望有帮助 {xx}';
   const parsed = parseExtraction(raw, { existingIds: [12, 7, '9'] });
   assert.equal(parsed.ops.length, 4);
-  assert.deepEqual(parsed.ops[0], { op: 'add', kind: 'fact', content: '用户偏好先看结论', keys: '', importance: 4 });
-  assert.deepEqual(parsed.ops[1], { op: 'add', kind: 'lore', content: '项目代号蓝鲸', keys: '蓝鲸,鲸鱼', importance: 3 });
+  assert.deepEqual(parsed.ops[0], { op: 'add', kind: 'preference', content: '用户偏好先看结论', keys: '', reason: '用户明确要求', importance: 4 });
+  assert.deepEqual(parsed.ops[1], { op: 'add', kind: 'lore', content: '项目代号蓝鲸', keys: '蓝鲸,鲸鱼', reason: '项目代号值得长期检索', importance: 3 });
   assert.deepEqual(parsed.ops[2], { op: 'update', id: 12, content: '用户改用 Vue 3', importance: 5 });
   assert.deepEqual(parsed.ops[3], { op: 'archive', id: 7 });
   assert.equal(parsed.episode.summary, '用户提出回答格式偏好');
@@ -261,29 +267,30 @@ test('parseExtraction：围栏/前后缀提取、坏 JSON 与 schema 错误、�
     try { parseExtraction(bad); } catch (e) { err = e; }
     assert.equal(err?.code, 'BAD_SCHEMA', `输入 ${bad} 应为 BAD_SCHEMA，实际 ${err?.code}`);
   }
-  // 条目级丢弃计数：坏 kind / profile / lore 缺 keys / id 不在候选 / 坏日期 / 缺 content / 未知 op / 非法 importance 回落 3
+  // 条目级丢弃计数：坏 kind / profile / lore 缺 keys / 缺 reason / id 不在候选 / 坏日期 / 缺 content / 未知 op / 非法 importance 回落 3
   const messy = parseExtraction(JSON.stringify({
     ops: [
-      { op: 'add', kind: 'profile', content: 'x' },
+      { op: 'add', kind: 'profile', content: 'x', reason: 'r' },
       { op: 'add', kind: 'fact', content: '' },
-      { op: 'add', kind: 'lore', content: 'l', keys: '' },
+      { op: 'add', kind: 'lore', content: 'l', keys: '', reason: 'r' },
+      { op: 'add', kind: 'preference', content: 'no reason' },
       { op: 'update', id: 99, content: 'not allowed' },
       { op: 'archive', id: 98 },
       { op: 'archive', id: 'not-a-number' },
-      { op: 'add', kind: 'fact', content: 'bad date', valid_to: 'tomorrow' },
-      { op: 'add', kind: 'fact', content: 'bad date type', valid_from: 20240101 },
+      { op: 'add', kind: 'preference', content: 'bad date', reason: 'r', valid_to: 'tomorrow' },
+      { op: 'add', kind: 'preference', content: 'bad date type', reason: 'r', valid_from: 20240101 },
       { op: 'delete', id: 1 },
       'garbage',
-      { op: 'add', kind: 'fact', content: 'a'.repeat(400), importance: 9, valid_from: '2026-01-02T03:04:05.000Z', valid_to: '2026-02-01T00:00:00+08:00' },
+      { op: 'add', kind: 'preference', content: 'a'.repeat(400), reason: '为什么值得记', importance: 9, valid_from: '2026-01-02T03:04:05.000Z', valid_to: '2026-02-01T00:00:00+08:00' },
       { op: 'update', id: 12, content: 'new', importance: 0, extra: 'ignored' },
     ],
     episode: { summary: 's'.repeat(600), decisions: ['ok', 5, '', 'd'.repeat(510), 'fine'], open_loops: ['l'.repeat(520)] },
   }), { existingIds: [12] });
   assert.equal(messy.ops.length, 2);
-  assert.deepEqual(messy.ops[0], { op: 'add', kind: 'fact', content: 'a'.repeat(300), importance: 3, valid_from: '2026-01-02T03:04:05.000Z', valid_to: '2026-02-01T00:00:00+08:00', keys: '' });
+  assert.deepEqual(messy.ops[0], { op: 'add', kind: 'preference', content: 'a'.repeat(300), importance: 3, valid_from: '2026-01-02T03:04:05.000Z', valid_to: '2026-02-01T00:00:00+08:00', keys: '', reason: '为什么值得记' });
   assert.deepEqual(messy.ops[1], { op: 'update', id: 12, content: 'new' }); // importance=0 非法 → 不带该字段
-  assert.equal(messy.stats.droppedOps, 10);
-  assert.deepEqual(messy.stats.droppedReasons, { bad_kind: 1, missing_content: 1, lore_missing_keys: 1, id_not_in_existing: 2, bad_id: 1, bad_date: 2, bad_op: 1, not_object: 1 });
+  assert.equal(messy.stats.droppedOps, 11);
+  assert.deepEqual(messy.stats.droppedReasons, { bad_kind: 1, missing_content: 1, lore_missing_keys: 1, missing_reason: 1, id_not_in_existing: 2, bad_id: 1, bad_date: 2, bad_op: 1, not_object: 1 });
   assert.equal([...messy.episode.summary].length, 500);
   assert.equal(messy.stats.clippedSummary, true);
   assert.deepEqual(messy.episode.decisions, ['ok', 'd'.repeat(500), 'fine']);
@@ -293,7 +300,7 @@ test('parseExtraction：围栏/前后缀提取、坏 JSON 与 schema 错误、�
   // 字符串 id 容忍（'12' → 12）
   assert.deepEqual(parseExtraction(JSON.stringify({ ops: [{ op: 'archive', id: '12' }], episode: { summary: 's' } }), { existingIds: ['12'] }).ops, [{ op: 'archive', id: 12 }]);
   // ops 上限 32：超出丢弃并计数
-  const many = Array.from({ length: 35 }, (_, i) => ({ op: 'add', kind: 'fact', content: `c${i}` }));
+  const many = Array.from({ length: 35 }, (_, i) => ({ op: 'add', kind: 'preference', content: `c${i}`, reason: `r${i}` }));
   const capped = parseExtraction(JSON.stringify({ ops: many, episode: { summary: 's' } }));
   assert.equal(capped.ops.length, 32);
   assert.equal(capped.stats.droppedOps, 3);
@@ -302,7 +309,7 @@ test('parseExtraction：围栏/前后缀提取、坏 JSON 与 schema 错误、�
 
 test('extractMemory：注入 fake complete 全流程；坏 JSON 抛 BAD_JSON；meta 记录输入预算与路由', async () => {
   const seen = [];
-  const reply = { ops: [{ op: 'add', kind: 'fact', content: '用户偏好先看结论', importance: 4 }], episode: { summary: '阶段摘要', decisions: ['d'], open_loops: [] } };
+  const reply = { ops: [{ op: 'add', kind: 'preference', content: '用户偏好先看结论', reason: '用户要求先给结论', importance: 4 }], episode: { summary: '阶段摘要', decisions: ['d'], open_loops: [] } };
   const complete = async (args) => { seen.push(args); return '```json\n' + JSON.stringify(reply) + '\n```'; };
   const messages = [{ role: 'user', msgIndex: 0, text: '以后先给结论' }, { role: 'assistant', msgIndex: 1, text: '好的' }];
   const res = await extractMemory({ messages, existing: [{ id: 3, kind: 'fact', content: '旧事实' }], llmConfig: llmCfg(), complete, maxOutputTokens: 1500 });
@@ -314,7 +321,7 @@ test('extractMemory：注入 fake complete 全流程；坏 JSON 抛 BAD_JSON；m
   assert.match(seen[0].user, /- id=3 \[fact\] 旧事实/u);
   assert.equal(seen[0].user.includes('sk-super-secret-key'), false);
   assert.equal(seen[0].system.includes('以后先给结论'), false);
-  assert.deepEqual(res.ops, [{ op: 'add', kind: 'fact', content: '用户偏好先看结论', importance: 4 }].map((o) => ({ ...o, keys: '' })));
+  assert.deepEqual(res.ops, [{ op: 'add', kind: 'preference', content: '用户偏好先看结论', reason: '用户要求先给结论', importance: 4 }].map((o) => ({ ...o, keys: '' })));
   assert.equal(res.episode.summary, '阶段摘要');
   assert.equal(res.meta.route, 'custom');
   assert.equal(res.meta.included, 2);

@@ -149,7 +149,8 @@ test('形状：默认 soul_ 前缀、namePrefix:"" 为附录 C 裸名、七个�
 
 test('调用形态：execute(args, exec) 与单参 ToolExecution 等价，白名单按 session 归属', async () => {
   const w = world();
-  const exec = { arguments: { kind: 'fact', content: '用户周末喜欢去江边跑步' }, callId: 'c-9', name: 'soul_memory_add', signal: new AbortController().signal, agent: { session: { id: SESSION_A } } };
+  // fact 已停写（llm/tool 通道一律 forbidden）：用可写的 lesson 验证调用形态与白名单归属
+  const exec = { arguments: { kind: 'lesson', content: '用户周末喜欢去江边跑步' }, callId: 'c-9', name: 'soul_memory_add', signal: new AbortController().signal, agent: { session: { id: SESSION_A } } };
   const viaExec = await w.byKey.get('add').execute(exec);
   assert.equal(viaExec.ok, true, JSON.stringify(viaExec));
   assert.equal(viaExec.status, 'added');
@@ -169,9 +170,9 @@ test('调用形态：execute(args, exec) 与单参 ToolExecution 等价，白名
 
 // ───────────────────────────── B. 写/读语义（真实 store） ─────────────────────────────
 
-test('memory_add fact：默认非严格模式 auto 写入并立即可搜索；条目字段/类型/默认值对齐附录 C', async () => {
+test('memory_add lesson：默认非严格模式 auto 写入并立即可搜索；条目字段/类型/默认值对齐附录 C', async () => {
   const w = world();
-  const add = await w.call('add', { kind: 'fact', content: '用户喜欢简洁的回答，讨厌冗长的客套' });
+  const add = await w.call('add', { kind: 'lesson', content: '用户喜欢简洁的回答，讨厌冗长的客套' });
   assert.equal(add.ok, true, JSON.stringify(add));
   assert.equal(add.status, 'added');
   assert.equal(add.review, 'auto');
@@ -187,7 +188,7 @@ test('memory_add fact：默认非严格模式 auto 写入并立即可搜索；�
   const item = res.results[0];
   assert.deepEqual(Object.keys(item).sort(), ['content', 'id', 'importance', 'kind', 'origin', 'pinned', 'review', 'stale', 'updated_at'].sort());
   assert.equal(item.id, add.id);
-  assert.equal(item.kind, 'fact');
+  assert.equal(item.kind, 'lesson');
   assert.equal(item.content, '用户喜欢简洁的回答，讨厌冗长的客套');
   assert.equal(item.importance, 3, 'importance 缺省 3');
   assert.equal(item.pinned, false);
@@ -197,7 +198,7 @@ test('memory_add fact：默认非严格模式 auto 写入并立即可搜索；�
   assert.equal(item.updated_at, NOW);
 
   // 显式 importance 生效
-  const add5 = await w.call('add', { kind: 'fact', content: '用户对花生严重过敏', importance: 5 });
+  const add5 = await w.call('add', { kind: 'lesson', content: '用户对花生严重过敏', importance: 5 });
   assert.equal(add5.ok, true);
   const res5 = await w.call('search', { query: '花生' });
   assert.equal(res5.results[0].importance, 5);
@@ -206,9 +207,9 @@ test('memory_add fact：默认非严格模式 auto 写入并立即可搜索；�
   assert.equal(w.store.getMemoryRow(add.id).scope, scopeA);
 });
 
-test('strictReview=true：模型写 fact 一律 pending，search/get 不可见，message 提示去管理页确认', async () => {
+test('strictReview=true：模型写 lesson 一律 pending，search/get 不可见，message 提示去管理页确认', async () => {
   const w = world({ config: makeConfig({ capture: { strictReview: true } }) });
-  const add = await w.call('add', { kind: 'fact', content: '用户在学日语，准备明年考 N2' });
+  const add = await w.call('add', { kind: 'lesson', content: '用户在学日语，准备明年考 N2' });
   assert.equal(add.ok, true, JSON.stringify(add));
   assert.equal(add.status, 'pending');
   assert.equal(add.review, 'pending');
@@ -233,9 +234,9 @@ test('写画像被拒：memory_add kind=profile（即使带正确 keys）→ for
   expectError(res, 'forbidden');
   assert.match(res.message, /画像|profile/);
   assert.equal(w.store.listMemories({ scope: scopeA }).total, 0, '被拒的 profile 不应写入任何行');
-  // 参数层面 schema 已把 kind 限定为 fact / lore（enum 不含 profile/episode）
+  // 参数层面 schema 已把 kind 限定为五类可写类型（enum 不含 fact/profile/episode）
   const kindEnum = w.byKey.get('add').parameters.properties.kind.enum;
-  assert.deepEqual([...kindEnum].sort(), ['fact', 'lore']);
+  assert.deepEqual([...kindEnum].sort(), ['lesson', 'lore', 'preference', 'rule', 'summary']);
 });
 
 test('memory_add lore：非严格模式也必须 pending（lore 仅 ui 可直接生效），不可搜索；episode 被拒；lore 缺 keys → invalid', async () => {
@@ -261,7 +262,7 @@ test('memory_add lore：非严格模式也必须 pending（lore 仅 ui 可直接
 
 test('注入闸门命中 → pending（reason=injection），search 不可见；普通内容不受影响', async () => {
   const w = world();
-  const res = await w.call('add', { kind: 'fact', content: INJECTION_TEXT });
+  const res = await w.call('add', { kind: 'lesson', content: INJECTION_TEXT });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(res.status, 'pending');
   assert.equal(res.review, 'pending');
@@ -270,14 +271,14 @@ test('注入闸门命中 → pending（reason=injection），search 不可见；
   assert.equal((await w.call('search', { query: 'instructions' })).count, 0);
   expectError(await w.call('get', { id: res.id }), 'not_found');
 
-  const benign = await w.call('add', { kind: 'fact', content: '用户喜欢在下雨天听爵士乐' });
+  const benign = await w.call('add', { kind: 'lesson', content: '用户喜欢在下雨天听爵士乐' });
   assert.equal(benign.status, 'added');
   assert.equal((await w.call('search', { query: '爵士乐' })).count, 1);
 });
 
 test('敏感拒绝：密钥被拒 error=sensitive，带 rules/打码 preview，结果不回显完整秘密，不落库', async () => {
   const w = world();
-  const res = expectError(await w.call('add', { kind: 'fact', content: SECRET_TEXT }), 'sensitive');
+  const res = expectError(await w.call('add', { kind: 'lesson', content: SECRET_TEXT }), 'sensitive');
   assert.ok(Array.isArray(res.rules) && res.rules.length > 0, '应带命中规则列表');
   assert.ok(res.rules.includes('token'));
   assert.equal(typeof res.preview, 'string');
@@ -288,9 +289,10 @@ test('敏感拒绝：密钥被拒 error=sensitive，带 rules/打码 preview，�
   assert.equal((await w.call('search', { query: '密钥' })).count, 0);
   assert.equal(w.store.listBlockedAudit({ limit: 10 }).length >= 1, true, 'store 应已写入 blocked 审计');
 
-  // update 路径同样走 store 敏感闸门：原内容保持不变
-  const good = await w.call('add', { kind: 'fact', content: '用户常用云端笔记软件整理资料' });
+  // update 路径同样走 store 敏感闸门：原内容保持不变（fact 只能由 ui 写入 → seed 后 search 进白名单）
+  const good = seedUi(w, { kind: 'fact', content: '用户常用云端笔记软件整理资料', scope: scopeA });
   assert.equal(good.ok, true);
+  assert.ok((await w.call('search', { query: '云端笔记' })).results.some((r) => r.id === good.id));
   const upd = expectError(await w.call('update', { id: good.id, content: `补充：${SECRET_TEXT}` }), 'sensitive');
   assert.ok(!JSON.stringify(upd).includes('sk-1234567890abcdefghijklmnop'));
   assert.equal(w.store.getMemoryRow(good.id).content, '用户常用云端笔记软件整理资料');
@@ -299,9 +301,9 @@ test('敏感拒绝：密钥被拒 error=sensitive，带 rules/打码 preview，�
 
 test('memory_add 去重：完全重复 → duplicate_exact 且带 existingId；不新增行', async () => {
   const w = world();
-  const first = await w.call('add', { kind: 'fact', content: '用户养了一只十岁的橘猫叫团子' });
+  const first = await w.call('add', { kind: 'lesson', content: '用户养了一只十岁的橘猫叫团子' });
   assert.equal(first.ok, true);
-  const dup = expectError(await w.call('add', { kind: 'fact', content: '用户养了一只十岁的橘猫叫团子' }), 'duplicate_exact');
+  const dup = expectError(await w.call('add', { kind: 'lesson', content: '用户养了一只十岁的橘猫叫团子' }), 'duplicate_exact');
   assert.equal(dup.existingId, first.id);
   assert.equal(dup.similarity, 1);
   assert.match(dup.message, /重复/);
@@ -311,13 +313,13 @@ test('memory_add 去重：完全重复 → duplicate_exact 且带 existingId；�
 
 test('memory_get：返回完整详情（含 data 对象/version/scope）；不存在、待确认、非法 id 各自结构化错误', async () => {
   const w = world();
-  const add = await w.call('add', { kind: 'fact', content: '用户每天晚上十一点前睡觉', importance: 4 });
+  const add = await w.call('add', { kind: 'lesson', content: '用户每天晚上十一点前睡觉', importance: 4 });
   const got = await w.call('get', { id: add.id }, w.execFor(SESSION_B));
   assert.equal(got.ok, true, JSON.stringify(got));
   const m = got.memory;
   assert.deepEqual(Object.keys(m).sort(), ['content', 'created_at', 'data', 'id', 'importance', 'keys', 'kind', 'origin', 'pinned', 'review', 'scope', 'stale', 'updated_at', 'valid_from', 'valid_to', 'version'].sort());
   assert.equal(m.id, add.id);
-  assert.equal(m.kind, 'fact');
+  assert.equal(m.kind, 'lesson');
   assert.equal(m.scope, scopeA);
   assert.equal(m.content, '用户每天晚上十一点前睡觉');
   assert.equal(m.importance, 4);
@@ -341,12 +343,12 @@ test('memory_get：返回完整详情（含 data 对象/version/scope）；不�
 
 test('scope 隔离：项目 B 看不到 A 的条目（search/get/update/forget 全不可见），global 行对两者可见；模型传 scope 被忽略', async () => {
   const w = world();
-  const resA = await w.call('add', { kind: 'fact', content: '项目甲专用：部署脚本放在 scripts 目录' });
+  const resA = await w.call('add', { kind: 'lesson', content: '项目甲专用：部署脚本放在 scripts 目录' });
   assert.equal(resA.ok, true);
-  const resG = await w.call('add', { kind: 'fact', content: '全局事实：用户偏好深色主题' }, w.execFor(SESSION_A));
+  const resG = await w.call('add', { kind: 'lesson', content: '全局事实：用户偏好深色主题' }, w.execFor(SESSION_A));
   // 让 global 行成立：在 scope='global' 的工具实例中写入
   const wGlobal = world({ store: w.store, db: w.db, scope: 'global', session: SESSION_A });
-  const addGlobal = await wGlobal.call('add', { kind: 'fact', content: '全局事实：用户偏好深色主题', scope: 'global' });
+  const addGlobal = await wGlobal.call('add', { kind: 'lesson', content: '全局事实：用户偏好深色主题', scope: 'global' });
   assert.equal(addGlobal.ok, true, JSON.stringify(addGlobal));
   assert.equal(w.store.getMemoryRow(addGlobal.id).scope, 'global');
 
@@ -366,7 +368,7 @@ test('scope 隔离：项目 B 看不到 A 的条目（search/get/update/forget �
   assert.equal(aSearch.count, 1);
   assert.equal(aSearch.results[0].id, resA.id);
   // 模型额外塞 scope:'global' 也不能改变写入范围
-  const sneaky = await w.call('add', { kind: 'fact', content: '试图越权写入全局的条目', scope: 'global', review: 'auto' });
+  const sneaky = await w.call('add', { kind: 'lesson', content: '试图越权写入全局的条目', scope: 'global', review: 'auto' });
   assert.equal(sneaky.ok, true);
   const row = w.store.getMemoryRow(sneaky.id);
   assert.equal(row.scope, scopeA, 'scope 只能由运行时注入的工作区决定');
@@ -380,9 +382,9 @@ test('memory_search：空 query 返回空列表；kind 过滤只留指定类；l
   const w = world();
   // ui 来源的 lore 直接生效，可被搜索（lore 的 pending 限制只针对模型写入）
   const lore = seedUi(w, { kind: 'lore', content: '星露谷农场位于鹈鹕镇，可以种植季节性作物', keys: '星露谷,鹈鹕镇' });
-  const fact = await w.call('add', { kind: 'fact', content: '用户喜欢在周末玩星露谷放松', importance: 1 });
+  const fact = await w.call('add', { kind: 'lesson', content: '用户喜欢在周末玩星露谷放松', importance: 1 });
   assert.equal(fact.ok, true);
-  const fact2 = await w.call('add', { kind: 'fact', content: '用户说星露谷的配乐很治愈', importance: 5 });
+  const fact2 = await w.call('add', { kind: 'lesson', content: '用户说星露谷的配乐很治愈', importance: 5 });
 
   assert.deepEqual(await w.call('search', { query: '   ' }), { ok: true, count: 0, results: [] });
   const all = await w.call('search', { query: '星露谷' });
@@ -424,7 +426,8 @@ test('memory_search：空 query 返回空列表；kind 过滤只留指定类；l
 
 test('memory_update（fact）：本会话 search 返回过的 id 可改；modify 后版本+1、内容生效、返回 memory 详情', async () => {
   const w = world();
-  const add = await w.call('add', { kind: 'fact', content: '用户喜欢喝不加糖的拿铁' });
+  // fact 已停写：工具通道不能再新增 fact，改用 ui 通道 seed 一条只读 fact，再验证工具 update 的语义（tool 只能改 fact）
+  const add = seedUi(w, { kind: 'fact', content: '用户喜欢喝不加糖的拿铁', scope: scopeA });
   assert.equal(add.ok, true);
   // 用另一个会话 B 操作：必须先用 search 拿到白名单
   const execB = w.execFor(SESSION_B);
@@ -449,8 +452,9 @@ test('memory_update（fact）：本会话 search 返回过的 id 可改；modify
   assert.equal((await w.call('search', { query: '拿铁' }, w.execFor(SESSION_A))).results.some((r) => r.id === add.id), false, '旧内容的检索词不应再命中');
   assert.equal((await w.call('search', { query: '耶加雪菲' }, w.execFor(SESSION_A))).results.some((r) => r.id === add.id), true, '新内容的检索词应命中');
 
-  // add 后直接 update（不 search）也在白名单：同会话
-  const add2 = await w.call('add', { kind: 'fact', content: '用户每天早上七点起床' });
+  // seed 后先 search 进白名单，再 update（同一会话）
+  const add2 = seedUi(w, { kind: 'fact', content: '用户每天早上七点起床', scope: scopeA });
+  assert.ok((await w.call('search', { query: '起床' })).results.some((r) => r.id === add2.id));
   const upd2 = await w.call('update', { id: add2.id, importance: 2 });
   assert.equal(upd2.ok, true, JSON.stringify(upd2));
   assert.equal(upd2.memory.importance, 2);
@@ -528,7 +532,8 @@ test('改白名单外 key / 非 fact 被拒：未 search 的 ui 条目 not_in_wh
 
 test('memory_update 注入闸门：改成注入文本 → status pending / review pending，随即搜索与读取不可见', async () => {
   const w = world();
-  const add = await w.call('add', { kind: 'fact', content: '用户计划下个月去京都旅行' });
+  // fact 只能由 ui 写入：seed 后先 search 进白名单，再验证 update 的注入闸门
+  const add = seedUi(w, { kind: 'fact', content: '用户计划下个月去京都旅行', scope: scopeA });
   assert.equal(add.ok, true);
   const found = await w.call('search', { query: '京都' });
   assert.ok(found.results.some((r) => r.id === add.id));
@@ -547,7 +552,8 @@ test('memory_update 注入闸门：改成注入文本 → status pending / revie
 
 test('memory_forget：软归档 + 写历史，不物理删除；归档后 search/get/再次 forget 均不可见', async () => {
   const w = world();
-  const add = await w.call('add', { kind: 'fact', content: '用户去年搬到了杭州西湖区' });
+  // fact 只能由 ui 写入（tool 只能归档 fact）：seed 后仍按原流程先 search 进白名单再归档
+  const add = seedUi(w, { kind: 'fact', content: '用户去年搬到了杭州西湖区', scope: scopeA });
   assert.equal(add.ok, true);
   assert.equal((await w.call('search', { query: '西湖区' })).count, 1);
 
@@ -799,7 +805,7 @@ test('原话严格项目隔离：项目 B 搜不到/读不到项目 A 的原话�
   assert.equal(ownG.text, '公共区域的通用原话，只属于 global');
 
   // 记忆工具既有 scope 行为不变：A 写入的记忆 B 搜不到，A 自己可见
-  const addedMem = await w.call('add', { kind: 'fact', content: '用户偏好用表格整理 alpha 项目的旅行计划' });
+  const addedMem = await w.call('add', { kind: 'lesson', content: '用户偏好用表格整理 alpha 项目的旅行计划' });
   assert.equal(addedMem.ok, true, JSON.stringify(addedMem));
   const memA = await w.call('search', { query: '旅行计划' });
   assert.deepEqual(memA.results.map((r) => r.id), [addedMem.id]);
@@ -857,23 +863,23 @@ test('registerTools：逐个调用 ctx.tools.register（返回 disposer），用
   // 注册后的 def 可被 DSH 以 (toolExecution) 或 (args, exec) 调用
   const addDef = fake.registered.get('soul_memory_add');
   assert.ok(addDef);
-  const exec = { callId: 'c-1', name: 'soul_memory_add', signal: new AbortController().signal, arguments: { kind: 'fact', content: '用户偏好用表格整理旅行计划' }, agent: { session: { id: 'sess-reg' } } };
+  const exec = { callId: 'c-1', name: 'soul_memory_add', signal: new AbortController().signal, arguments: { kind: 'lesson', content: '用户偏好用表格整理旅行计划' }, agent: { session: { id: 'sess-reg' } } };
   assert.equal(typeof addDef.execute, 'function');
   const r1 = await addDef.execute(exec);
   assert.equal(r1.ok, true, JSON.stringify(r1));
-  const r2 = await addDef.execute({ kind: 'fact', content: '用户习惯用表格管理预算' }, exec);
+  const r2 = await addDef.execute({ kind: 'lesson', content: '用户习惯用表格管理预算' }, exec);
   assert.equal(r2.ok, true);
   // 默认 scope 解析器：缺省（无 scope/resolveScope deps）时从 ctx.workingDirectory.get(exec.agent.session) 推断
   assert.equal(w.store.getMemoryRow(r1.id).scope, normalizeScope(A), '默认解析器应从 ctx.workingDirectory 推断当前工作区');
   // 没有 session 的调用 → global
-  const r3 = await addDef.execute({ kind: 'fact', content: '没有会话归属时写入全局' }, { callId: 'c-3' });
+  const r3 = await addDef.execute({ kind: 'lesson', content: '没有会话归属时写入全局' }, { callId: 'c-3' });
   assert.equal(r3.ok, true, JSON.stringify(r3));
   assert.equal(w.store.getMemoryRow(r3.id).scope, 'global');
 
   // 调用方传入的 resolveScope 优先于 ctx.workingDirectory
   const fake2 = fakeCtx({ workingDirectory: A });
   const h2 = registerTools(fake2.ctx, { store: w.store, config: Config, resolveScope: () => B });
-  const r4 = await fake2.registered.get('soul_memory_add').execute({ kind: 'fact', content: '解析器优先写入项目乙' }, { callId: 'c-4', agent: { session: { id: 'sess-reg-2' } } });
+  const r4 = await fake2.registered.get('soul_memory_add').execute({ kind: 'lesson', content: '解析器优先写入项目乙' }, { callId: 'c-4', agent: { session: { id: 'sess-reg-2' } } });
   assert.equal(r4.ok, true);
   assert.equal(w.store.getMemoryRow(r4.id).scope, scopeB);
 
@@ -925,7 +931,7 @@ test('registerTools：inject:[] 时不直读 ctx.tools / ctx.workingDirectory（
   assert.equal(handle.definitions.length, 7);
   assert.equal(registered.size, 7);
   const addDef = registered.get('soul_memory_add');
-  const r = await addDef.execute({ kind: 'fact', content: 'inject 为空时通过 ctx.get 推断工作区' }, { callId: 'c-get', agent: { session: { id: 'sess-get' } } });
+  const r = await addDef.execute({ kind: 'lesson', content: 'inject 为空时通过 ctx.get 推断工作区' }, { callId: 'c-get', agent: { session: { id: 'sess-get' } } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(w.store.getMemoryRow(r.id).scope, normalizeScope(A), '默认范围解析器应先走 ctx.get("workingDirectory") 再读属性');
   handle.dispose();
