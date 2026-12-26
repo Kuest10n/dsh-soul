@@ -12,6 +12,12 @@ const T0MS = Date.parse(T0);
 const at = (min) => new Date(T0MS + min * 60000).toISOString();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 提炼范围继承：自动提炼只写「会话所属项目」。需要真正写入的用例必须让 wiring 能解析出项目 scope
+// （workingDirectory 服务 → 原话 scope → store.getSessionProjectScope → opts.scopeForSession）。
+const PROJ = 'E:/proj/milkyway';
+const PROJ_SCOPE = normalizeScope(PROJ);
+const projWd = { get: () => PROJ };
+
 function makeConfig({ capture = {}, llm = {}, openai = {}, remote = {} } = {}) {
   return {
     ...Config,
@@ -68,7 +74,7 @@ function fakeLlm({ response, error } = {}) {
       calls.push(input);
       if (error) throw error;
       if (typeof response === 'function') return response(input, calls);
-      return response ?? payload([{ op: 'add', kind: 'fact', content: '用户希望回答先给结论再看论证', importance: 4 }]);
+      return response ?? payload([{ op: 'add', kind: 'lesson', content: '用户希望回答先给结论再看论证', importance: 4, reason: '用户明确表达了回答顺序偏好' }]);
     },
   };
 }
@@ -83,7 +89,7 @@ function fakeDshService() {
         config,
         stream: async function* stream(options) {
           calls.push({ config, options });
-          const full = typeof stream.reply === 'string' ? stream.reply : payload([{ op: 'add', kind: 'fact', content: '用户偏好简洁的直接结论', importance: 4 }]);
+          const full = typeof stream.reply === 'string' ? stream.reply : payload([{ op: 'add', kind: 'lesson', content: '用户偏好简洁的直接结论', importance: 4, reason: '用户反复要求简洁' }]);
           const half = Math.floor(full.length / 2);
           yield { type: 'reasoning-delta', index: 0, text: '（内部推理，应被忽略）' };
           yield { type: 'text-delta', index: 0, text: full.slice(0, half) };
@@ -227,9 +233,9 @@ test('原话 scope：ctx.get("workingDirectory") 不可用时退回 ctx.workingD
   } finally { w2.dispose(); }
 });
 
-test('10 条用户消息 → 自动 pump → 1 job done + fact + episode 绑定；健康可读', async () => {
+test('10 条用户消息 → 自动 pump → 1 job done + lesson + episode 绑定（写入会话所属项目 scope）；健康可读', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm();
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
@@ -249,15 +255,19 @@ test('10 条用户消息 → 自动 pump → 1 job done + fact + episode 绑定�
     assert.equal(job.claimed_by, null);
     assert.equal(job.claimed_at, null);
     assert.equal(job.last_error, null);
-    const facts = memoriesOf(env.store, 'fact');
+    const lessons = memoriesOf(env.store, 'lesson');
     const episodes = memoriesOf(env.store, 'episode');
-    assert.equal(facts.length, 1);
-    assert.equal(facts[0].content, '用户希望回答先给结论再看论证');
-    assert.equal(facts[0].origin, 'llm');
-    assert.equal(facts[0].review, 'auto');
+    assert.equal(lessons.length, 1);
+    assert.equal(lessons[0].content, '用户希望回答先给结论再看论证');
+    assert.equal(lessons[0].origin, 'llm');
+    assert.equal(lessons[0].review, 'auto');
+    // 范围继承：原话按会话工作区落库，自动提炼写入同一项目 scope（模型不再写 global）
+    assert.equal(rawOf(env.store)[0].scope, PROJ_SCOPE);
+    assert.equal(lessons[0].scope, PROJ_SCOPE);
     assert.equal(episodes.length, 1);
     assert.equal(episodes[0].content, '用户说明了回答的偏好');
     assert.equal(episodes[0].job_id, job.id);
+    assert.equal(episodes[0].scope, PROJ_SCOPE);
     assert.equal(job.episode_memory_id, episodes[0].id);
     assert.deepEqual(JSON.parse(episodes[0].data).decisions, ['以后回答先给结论']);
     // 提示词：真实抽取模板、json=true、maxTokens 来自配置
@@ -292,9 +302,41 @@ test('10 条用户消息 → 自动 pump → 1 job done + fact + episode 绑定�
   } finally { wiring.dispose(); }
 });
 
+test('提炼范围继承：会话拿不到项目（原话只有 global）→ 整个 job 跳过、不写任何记忆、不调模型，job 以 ok:true 收尾并记「提炼跳过」', async () => {
+  const env = makeEnv();
+  const logs = [];
+  const ctx = makeCtx();
+  // 抓「提炼跳过」日志：wiring 把 runner 的 log 转给 ctx.logger.info
+  ctx.logger = { debug() {}, info(m) { logs.push(String(m)); }, warn() {}, error() {} };
+  const llm = fakeLlm();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session('g1'), userEvent(i, `第${i}句：没有工作区归属的闲聊。`));
+    assert.equal(jobsOf(env.store, 'g1').length, 1, '入队不受范围影响');
+    assert.equal(rawOf(env.store, 'g1').every((r) => r.scope === 'global'), true, '无工作区时原话落 global');
+    assert.equal(env.store.getSessionProjectScope('g1'), null, '会话没有项目 scope');
+    const res = await wiring.pump();
+    assert.equal(res.ok, true, '跳过不是失败');
+    assert.equal(res.processed, 1);
+    const job = jobsOf(env.store, 'g1')[0];
+    assert.equal(job.status, 'done', 'job 以成功结案');
+    assert.equal(job.last_error, null);
+    assert.equal(job.episode_memory_id, null);
+    assert.equal(memoriesOf(env.store, 'lesson').length, 0);
+    assert.equal(memoriesOf(env.store, 'fact').length, 0);
+    assert.equal(memoriesOf(env.store, 'episode').length, 0);
+    assert.equal(llm.calls.length, 0, '拿不到项目时不应调用模型');
+    assert.ok(logs.some((m) => m.includes('提炼跳过')), `应记录「提炼跳过」日志，实际：${logs.join(' | ')}`);
+    const health = wiring.getHealth();
+    assert.equal(health.done, 1);
+    assert.equal(health.failed, 0);
+    assert.equal(health.capture.lastJobError, null);
+  } finally { wiring.dispose(); }
+});
+
 test('空闲触发：idle 且 ≥4 条未入队消息、空闲 > 10 分钟后 tick 入队并提炼；不足空闲/不足条数不触发', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm();
   let clockNow = new Date(T0MS);
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => clockNow });
@@ -362,7 +404,7 @@ test('dispose：停定时器、摘监听、flush 落盘剩余原话；幂等；�
 
 test('定时器：intervalMs 小值自动 tick 触发空闲入队并 pump；dispose 后不再轮询', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm();
   let clockNow = new Date(T0MS);
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 10, now: () => clockNow });
@@ -423,7 +465,7 @@ test('降级：llm.provider=none → configured:false，不认领 pending 任务
 test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式通道（累积 text-delta、忽略 reasoning）', async () => {
   const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
   const dsh = fakeDshService();
-  const ctx = makeCtx({ llm: dsh, agentDefaultModel: fakeSelection() });
+  const ctx = makeCtx({ llm: dsh, agentDefaultModel: fakeSelection(), workingDirectory: projWd });
   const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
   try {
     const health = wiring.getHealth();
@@ -445,8 +487,9 @@ test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式�
     assert.ok(options.messages[0].content[0].text.includes('第9句：请用中文回复我。'));
     const job = jobsOf(env.store)[0];
     assert.equal(job.status, 'done');
-    assert.equal(memoriesOf(env.store, 'fact').length, 1);
-    assert.equal(memoriesOf(env.store, 'fact')[0].content, '用户偏好简洁的直接结论');
+    assert.equal(memoriesOf(env.store, 'lesson').length, 1);
+    assert.equal(memoriesOf(env.store, 'lesson')[0].content, '用户偏好简洁的直接结论');
+    assert.equal(memoriesOf(env.store, 'lesson')[0].scope, PROJ_SCOPE);
     assert.equal(memoriesOf(env.store, 'episode').length, 1);
     assert.equal(job.episode_memory_id, memoriesOf(env.store, 'episode')[0].id);
   } finally { wiring.dispose(); }
@@ -454,7 +497,7 @@ test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式�
 
 test('可选注入：apply 时服务缺失 → configured:false 且登记 ctx.inject；服务到达后重建通道并可提炼', async () => {
   const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
   try {
     assert.equal(wiring.getHealth().configured, false);
@@ -495,7 +538,7 @@ test('auto 路由下 DSH 服务在但未选中模型（无第三方兜底）→ 
 
 test('提炼失败：fake llm 抛错 → job failed（attempts=1）不抛到宿主；健康显示 lastJobError 与失败计数', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm({ error: new Error('boom: upstream exploded') });
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
@@ -541,15 +584,15 @@ test('store 缺方法 → createWiring 返回降级对象，不抛异常；pump/
 
 test('启动恢复：已有 done 任务的会话存在未覆盖原话 → createWiring 时 recoverJobs 补成 pending 任务并可被 pump 处理', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm();
   // 「上一进程」：msg 0 已处理完（done 的 job 0..0），之后又落了几句原话但未入队（崩溃/退出遗留）
-  env.store.addRawMessage({ sessionId: 's-legacy', msgIndex: 0, role: 'user', text: '第一句：我在学日语。', createdAt: T0 });
+  env.store.addRawMessage({ sessionId: 's-legacy', msgIndex: 0, role: 'user', text: '第一句：我在学日语。', createdAt: T0, scope: PROJ });
   env.store.enqueueJob({ sessionId: 's-legacy', from: 0, to: 0, now: T0 });
   const claimed = env.store.claimNextJob({ workerId: 'old', now: T0 });
   const settled = env.store.settleJob(claimed.id, { ok: true, now: T0, workerId: 'old' });
   assert.equal(settled.status, 'done');
-  for (let i = 1; i <= 3; i += 1) env.store.addRawMessage({ sessionId: 's-legacy', msgIndex: i, role: 'user', text: `遗留原话${i}`, createdAt: T0 });
+  for (let i = 1; i <= 3; i += 1) env.store.addRawMessage({ sessionId: 's-legacy', msgIndex: i, role: 'user', text: `遗留原话${i}`, createdAt: T0, scope: PROJ });
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
     assert.equal(wiring.recovered.ok, true);
@@ -622,7 +665,7 @@ test('index.js 接线冒烟：apply → registerTools + wiring + getHealth；事
 
 test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、不新增完成；重复 dispose 安全', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   const started = [];
   let rejectLlm = null;
   const llm = {
@@ -658,7 +701,7 @@ test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、
     const jobs = jobsOf(env.store);
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].status, 'running', '关闭后不再 settle（留给下次启动按租约恢复）');
-    assert.equal(memoriesOf(env.store, 'fact').length, 0);
+    assert.equal(memoriesOf(env.store, 'lesson').length, 0);
     assert.equal(memoriesOf(env.store, 'episode').length, 0);
     // 重复 dispose 安全：不抛、不再触发收尾
     const d2 = wiring.dispose();
@@ -671,7 +714,7 @@ test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、
 
 test('dispose 宽限：LLM 永不结束且不响应 abort 时 dispose 按时返回；迟到的成功结果也不写 store', async () => {
   const env = makeEnv();
-  const ctx = makeCtx();
+  const ctx = makeCtx({ workingDirectory: projWd });
   let finishLlm = null;
   const llm = {
     route: { provider: 'openai' }, configured: true,
@@ -688,19 +731,19 @@ test('dispose 宽限：LLM 永不结束且不响应 abort 时 dispose 按时返�
   assert.ok(Date.now() - t0 < 1000, 'dispose 应在短超时内返回，不等待悬挂的 LLM');
   // 迟到的模型成功结果：applyExtraction/addEpisode/settle 全链路都必须被守卫挡住
   assert.equal(typeof finishLlm, 'function');
-  finishLlm(payload([{ op: 'add', kind: 'fact', content: '关闭后迟到的写入', importance: 4 }]));
+  finishLlm(payload([{ op: 'add', kind: 'lesson', content: '关闭后迟到的写入', importance: 4, reason: '迟到的提炼结果' }]));
   const res = await inflight;
   assert.equal(typeof res, 'object');
   assert.equal(jobsOf(env.store).length, 1);
   assert.equal(jobsOf(env.store)[0].status, 'running');
-  assert.equal(memoriesOf(env.store, 'fact').length, 0);
+  assert.equal(memoriesOf(env.store, 'lesson').length, 0);
   assert.equal(memoriesOf(env.store, 'episode').length, 0);
   assert.equal(rawOf(env.store).length, 10, 'dispose 前已入 raw 的原话保持原样');
 });
 
 test('dispose 经由真实 createLlmClient(DSH) 路径：abort 传播到 prepareCall/stream 的 signal，在飞请求立即失败', async () => {
   const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
-  const ctx = makeCtx({ agentDefaultModel: fakeSelection() });
+  const ctx = makeCtx({ agentDefaultModel: fakeSelection(), workingDirectory: projWd });
   let streamSignal = null;
   const dsh = {
     async prepareCall(config, signal) {
@@ -721,7 +764,7 @@ test('dispose 经由真实 createLlmClient(DSH) 路径：abort 传播到 prepare
     assert.equal(streamSignal.aborted, true, 'dispose 应 abort 传给 DSH 的 signal');
     assert.ok(Date.now() - t0 < 1000, '真实 DSH 路由下 abort 应让在飞 pump 快速收尾');
     assert.equal(jobsOf(env.store)[0].status, 'running');
-    assert.equal(memoriesOf(env.store, 'fact').length, 0);
+    assert.equal(memoriesOf(env.store, 'lesson').length, 0);
     assert.equal(memoriesOf(env.store, 'episode').length, 0);
   } finally { wiring.dispose(); }
 });
