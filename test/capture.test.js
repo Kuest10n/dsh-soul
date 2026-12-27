@@ -582,3 +582,73 @@ test('capture.observe：entry.scope 随原话落库（项目路径规范化）�
   assert.equal(bad.error, 'invalid');
   assert.equal(store.db.prepare("SELECT count(*) AS n FROM raw_messages WHERE session_id = 'sA' AND msg_index = 9").get().n, 0);
 });
+
+test('I2：模型输出被截断时不丢弃任务——对半拆成两个任务重试，最终成功', async () => {
+  const { store, config } = makeEnv({ capture: { turnsPerJob: 10, maxAttempts: 5, maxInputChars: 24000 } });
+  const cap = createCapture({ store, config, now: () => new Date(P(0)) });
+  // 12 条用户消息 → 一个 pending job（0..11）
+  for (let i = 0; i < 12; i += 1) say(cap, 'tr', 'user', `第${i}句：这条消息足够长，用来触发一次需要截断重试的提炼流程。`, i, T0MS + i * 1000);
+  const jobs = jobsOf(store, 'tr');
+  assert.equal(jobs.length, 1);
+  const parentId = jobs[0].id;
+
+  let calls = 0;
+  let firstRange = null;
+  const runner = createRunner({
+    store, config, workerId: 'w-tr', route: 'openai', lang: 'zh', scope: 'project:capture-tr',
+    complete: async () => {
+      calls += 1;
+      if (calls === 1) {
+        firstRange = true;
+        const err = new Error('模型输出被 max_tokens 截断');
+        err.code = 'TRUNCATED';
+        throw err;
+      }
+      return JSON.stringify({ ops: [], episode: { summary: '拆分后的小段摘要', decisions: [], open_loops: [] } });
+    },
+  });
+
+  const first = await runner.processNext(P(1));
+  assert.equal(first.ok, true);
+  assert.equal(first.status, 'split', '截断不判失败，返回 split');
+  assert.equal(first.children.length, 2, '拆成两个任务');
+  const rows = store.db.prepare('SELECT id, from_msg_index, to_msg_index, status, split_depth, last_error FROM jobs WHERE session_id = ? ORDER BY id ASC').all('tr');
+  assert.equal(rows.length, 2, '库里正好两个任务：原任务收窄成前半段 + 新插入的后半段');
+  const parent = rows.find((r) => r.id === parentId);
+  assert.equal(parent.status, 'pending', '原任务不丢弃，收窄成前半段继续排队');
+  assert.match(String(parent.last_error), /SPLIT/);
+  assert.deepEqual(rows.map((c) => [c.from_msg_index, c.to_msg_index]), [[0, 4], [5, 9]], '对半拆开且不重叠（任务覆盖 0..9）');
+  assert.equal(rows.every((c) => c.split_depth === 1), true, '记录拆分层数');
+  // 继续认领：两个子任务都成功
+  const drained = await runner.drain({ max: 5, now: P(2) });
+  assert.equal(drained.results.filter((r) => r.idle).length, 1);
+  assert.equal(drained.results.filter((r) => r.jobId).every((r) => r.status === 'done'), true);
+  const after = store.db.prepare('SELECT status, input_chars, output_chars FROM jobs WHERE session_id = ? ORDER BY id ASC').all('tr');
+  assert.equal(after.filter((r) => r.status === 'done').length, 2);
+  // I3：子任务都记了字符用量
+  for (const row of after.filter((r) => r.status === 'done')) {
+    assert.ok(Number.isInteger(row.input_chars) && row.input_chars > 0, '输入字符数已记录');
+    assert.ok(Number.isInteger(row.output_chars) && row.output_chars > 0, '输出字符数已记录');
+  }
+});
+
+test('I1：每日批次跳过太短的会话（<3 条或 <300 字符），达到阈值的正常入队', () => {
+  const { store, config } = makeEnv({ capture: { shortSessionMinMessages: 3, shortSessionMinChars: 300 } });
+  const cap = createCapture({ store, config, now: () => new Date(P(0)) });
+  say(cap, 't1', 'user', '短', 0, T0MS);
+  say(cap, 't1', 'user', '很短', 1, T0MS + 1000);
+  const tooShort = cap.planJobs('t1', { trigger: 'force', batch: true, now: P(1) });
+  assert.equal(tooShort.triggered, false);
+  assert.equal(tooShort.reason, 'too_short');
+  assert.equal(jobsOf(store, 't1').length, 0, '不入队');
+  // 消息数够但字符太短
+  for (let i = 2; i < 5; i += 1) say(cap, 't1', 'user', '略', i, T0MS + i * 1000);
+  const stillShort = cap.planJobs('t1', { trigger: 'force', batch: true, now: P(1) });
+  assert.equal(stillShort.reason, 'too_short');
+  // 达到阈值（3 条 + 300 字符）→ 正常入队
+  say(cap, 't1', 'user', '长'.repeat(200), 5, T0MS + 5000);
+  say(cap, 't1', 'user', '长'.repeat(150), 6, T0MS + 6000);
+  const okPlan = cap.planJobs('t1', { trigger: 'force', batch: true, now: P(1) });
+  assert.equal(okPlan.triggered, true);
+  assert.equal(jobsOf(store, 't1').length, 1);
+});

@@ -18,15 +18,15 @@ function columnsOf(db) {
 }
 
 test('SCHEMA_VERSION=5 且迁移数组含 v1…v5', () => {
-  assert.equal(SCHEMA_VERSION, 5);
-  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3, 4, 5]);
+  assert.equal(SCHEMA_VERSION, 6);
+  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3, 4, 5, 6]);
   for (const m of migrations) assert.equal(typeof m.sql, 'string');
 });
 
-test('新库：顺序执行 v1→v5，user_version=5，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
+test('新库：顺序执行 v1→v6，user_version=6，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
   const db = openDatabase();
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 6);
     const cols = db.prepare('PRAGMA table_info(raw_messages)').all();
     const scopeCol = cols.find((c) => c.name === 'scope');
     assert.ok(scopeCol, 'raw_messages 必须有 scope 列');
@@ -73,7 +73,7 @@ test('旧 v1 库升级到 v5：旧行 scope 回填为 global、mode 回填为 wo
     // 用当前代码打开 → 自动迁移 v1→v2
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 6);
       assert.ok(columnsOf(db).includes('scope'));
       assert.ok(columnsOf(db).includes('mode'));
       const rows = db.prepare('SELECT id, text, scope, mode FROM raw_messages').all();
@@ -108,7 +108,7 @@ test('旧 v1 库升级到 v5：旧行 scope 回填为 global、mode 回填为 wo
     // 再次打开：版本已是 4，迁移幂等（不重复 ALTER）
     const reopened = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 5);
+      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 6);
       assert.equal(reopened.prepare('SELECT count(*) AS n FROM raw_messages').get().n, 2);
     } finally {
       reopened.close();
@@ -152,7 +152,7 @@ test('v5：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个�
 
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 6);
       assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 1, '换表后旧行不丢');
       assert.equal(db.prepare("SELECT kind FROM memories WHERE content LIKE '%油菜花%'").get().kind, 'fact');
       // FTS 在换表后仍能命中迁移过来的行
