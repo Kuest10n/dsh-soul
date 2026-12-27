@@ -151,6 +151,25 @@ export function apply(ctx, config = {}) {
                 return null;
               }
             },
+            // I2/I3：诊断用用量——上次批次成功/失败数、今日字符量、待处理任务数。
+            captureUsage: () => {
+              try {
+                const nowMs = Date.now();
+                const midnight = new Date(nowMs).setHours(0, 0, 0, 0);
+                const stats = store && typeof store.jobStats === 'function' ? store.jobStats({ since: new Date(midnight).toISOString() }) : null;
+                const health = wiring && typeof wiring.getHealth === 'function' ? wiring.getHealth() : null;
+                const last = health?.capture?.schedule?.lastBatch ?? null;
+                return {
+                  lastOk: Number.isInteger(last?.succeeded) ? last.succeeded : null,
+                  lastFail: Number.isInteger(last?.failed) ? last.failed : null,
+                  lastSplit: Number.isInteger(last?.split) ? last.split : null,
+                  todayChars: stats && stats.ok === true ? stats.inputChars + stats.outputChars : null,
+                  pending: stats && stats.ok === true ? stats.byStatus.pending + stats.byStatus.running + stats.byStatus.failed : null,
+                };
+              } catch {
+                return null;
+              }
+            },
             extractNow: () => (wiring && typeof wiring.extractNow === 'function'
               ? wiring.extractNow()
               : Promise.resolve({ ok: false, error: 'unavailable' })),

@@ -21,7 +21,8 @@ const projWd = { get: () => PROJ };
 function makeConfig({ capture = {}, llm = {}, openai = {}, remote = {} } = {}) {
   return {
     ...Config,
-    capture: { ...Config.capture, ...capture },
+    // I1 门槛默认放到最宽，老用例不受影响；专门的门槛用例自己覆盖。
+    capture: { ...Config.capture, shortSessionMinMessages: 1, shortSessionMinChars: 0, ...capture },
     llm: {
       ...Config.llm, ...llm,
       openai: { baseUrl: 'http://llm.local/v1', apiKey: 'sk-test-key', model: 'fake-model', ...openai },
@@ -651,7 +652,7 @@ test('index.js 接线冒烟：apply → registerTools + wiring + getHealth；事
   assert.equal(h0.llm.configured, false);
 
   // 10 条用户消息经真实 runtime store 入库并触发入队；未配置 llm → 不被认领（attempts 仍 0）。
-  for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session('idx'), userEvent(i, `冒烟测试第${i}句。`));
+  for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session('idx'), userEvent(i, `冒烟测试第${i}句。`.repeat(10)));
   await wiring.batchEnqueue();
   const skipped = await wiring.pump();
   assert.equal(skipped.processed, 0);
