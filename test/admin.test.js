@@ -62,7 +62,7 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.equal(r.pages, 0);
   assert.equal(r.pageSize, 50);
   assert.deepEqual(r.tabs.map((t) => t.key), ADMIN_TABS);
-  assert.deepEqual(r.tabs.map((t) => t.label), ['协作规范', '用户偏好', '背景资料', '经验教训', '会话摘要', '事实（旧）', '画像（旧）', '原话', '待确认', '已拦截']);
+  assert.deepEqual(r.tabs.map((t) => t.label), ['协作规范', '用户偏好', '背景资料', '经验教训', '会话摘要', '事实（旧）', '画像（旧）', '原话', '待确认', '拦截待处理']);
   for (const t of r.tabs) assert.equal(t.count, 0);
   // 类型白名单扩到八个键：四个新键（rule/preference/lesson/summary）从这里开始出现在计数里。
   assert.deepEqual(r.stats.counts, { profile: 0, lore: 0, fact: 0, rule: 0, preference: 0, lesson: 0, summary: 0, raw: 0 });
@@ -1408,4 +1408,39 @@ test('I3：snapshot.usage 汇总今日字符用量与待处理任务数、上次
   assert.equal(snap2.ok, true);
   assert.equal(snap2.usage.todayChars, null);
   assert.equal(snap2.usage.pending, null);
+});
+
+test('K2：会话列表与页签无关（任何页签都下发 sessions，最多 50 条）', () => {
+  const { store, api, db } = setup();
+  addRaw(store, 'sess-a', 1, '你好');
+  addRaw(store, 'sess-b', 2, 'hi');
+  for (const tab of ['profile', 'lore', 'raw', 'pending', 'blocked']) {
+    const snap = api.snapshot({ tab });
+    assert.ok(Array.isArray(snap.sessions), `${tab} 页签也要带 sessions`);
+    assert.deepEqual(snap.sessions.map((s) => s.sessionId).sort(), ['sess-a', 'sess-b']);
+  }
+  // 超过 50 个会话时截断（列表already 按 lastAt 倒序）
+  for (let i = 0; i < 60; i += 1) addRaw(store, `bulk-${String(i).padStart(2, '0')}`, 1, 'x');
+  const snap = api.snapshot({ tab: 'profile' });
+  assert.equal(snap.sessions.length, 50, '最多 50 条');
+});
+
+test('K3：上次批次结果从库里取（captureUsage 不提供它时也一样）', () => {
+  const { store, db } = setup();
+  const rec = { at: NOW, trigger: 'daily', scanned: 2, enqueued: 2, processed: 2, succeeded: 3, failed: 1, split: 0 };
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('capture.lastBatch', JSON.stringify(rec));
+  const api = createAdminApi({
+    store, config: Config, now: () => NOW_MS,
+    captureUsage: () => ({ todayChars: 25000, pending: 4 }),
+  });
+  const snap = api.snapshot({ tab: 'profile' });
+  assert.equal(snap.usage.lastOk, 3, '从 meta 读到成功数');
+  assert.equal(snap.usage.lastFail, 1, '从 meta 读到失败数');
+  assert.equal(snap.usage.lastSplit, 0);
+  assert.equal(snap.usage.todayChars, 25000);
+  // captureUsage 自己有值时以它为准（内存里的最新值更新）
+  const api2 = createAdminApi({ store, config: Config, now: () => NOW_MS, captureUsage: () => ({ lastOk: 5, lastFail: 2 }) });
+  const snap2 = api2.snapshot({ tab: 'profile' });
+  assert.equal(snap2.usage.lastOk, 5);
+  void db;
 });

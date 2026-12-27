@@ -2394,7 +2394,7 @@ test('v7: 批准/拒绝/归档的去向提示文案与「查看」跳转目标�
   assert.equal(approveUnknown.text, '已批准');
 
   const reject = DS.app.moveNotice('reject', {}, tr);
-  assert.equal(reject.text, '已拒绝，已移入「已拦截」');
+  assert.equal(reject.text, '已拒绝，已移入「拦截待处理」');
   same(reject.view, { tab: 'blocked' });
 
   const archive = DS.app.moveNotice('archive', {}, tr);
@@ -2678,4 +2678,14 @@ test('I3：快照 usage 归一化（缺字段即 null），文案键齐全', () 
     assert.equal(typeof tr(k), 'string');
     assert.notEqual(tr(k), k, '缺少文案 ' + k);
   }
+});
+
+test('K4：拦截队列的文案是「拦截待处理」，不再叫「已拦截」', () => {
+  const { DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  assert.equal(tr('tab.blocked'), '拦截待处理');
+  assert.equal(tr('stats.blocked'), '拦截待处理');
+  assert.equal(tr('badge.blocked'), '拦截待处理');
+  assert.ok(tr('toast.rejectedInto').includes('拦截待处理'), '拒绝提示指向新名字');
+  assert.equal(tr('toast.rejectedInto').includes('已拦截'), false);
 });
