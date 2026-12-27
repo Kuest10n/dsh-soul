@@ -181,3 +181,25 @@ test('R1 旧数据迁移：cutoff 前的进展摘要和点名的日志型 fact �
   assert.ok(hist.includes('archive'));
   db.close();
 });
+
+test('F1：archiveLegacyWorkLogs 豁免已批准 / 非 llm 来源 / 无 job_id 的会话摘要，只归档模型自动提炼的旧摘要', () => {
+  const { db, store } = setup();
+  const old = '2020-01-01T00:00:00.000Z';
+  const insertSummary = (review, origin, jobId, content) => Number(db.prepare(`INSERT INTO memories (kind, scope, mode, content, data, index_body, keys, importance, origin, review, stale, archived, pinned, source_session, job_id, created_at, updated_at, version)
+    VALUES ('summary', 'global', 'work', ?, '{}', '', '', 3, ?, ?, 0, 0, 0, 's1', ?, ?, ?, 1)`)
+    .run(content, origin, review, jobId, old, old).lastInsertRowid);
+  const autoJob = insertSummary('auto', 'llm', 57, '模型自动提炼的旧阶段摘要');
+  const approved = insertSummary('approved', 'llm', 58, '负责人已批准的摘要');
+  const imported = insertSummary('auto', 'import', 59, '导入的摘要');
+  const noJob = insertSummary('auto', 'llm', null, '没有关联提炼任务的摘要');
+
+  const r = store.archiveLegacyWorkLogs({ cutoff: '2021-01-01T00:00:00.000Z' });
+  assert.deepEqual(r.archived, [autoJob], '只有 review=auto + origin=llm + 有 job_id 的旧摘要被归档');
+  assert.equal(store.getMemoryRow(autoJob).archived, 1);
+  for (const id of [approved, imported, noJob]) {
+    assert.equal(store.getMemoryRow(id).archived, 0, `#${id} 应被豁免保持活跃`);
+  }
+  assert.deepEqual(r.exempted.map((x) => x.id).sort((a, b) => a - b), [approved, imported, noJob].sort((a, b) => a - b));
+  // 幂等：再跑一次不再归档任何行
+  assert.deepEqual(store.archiveLegacyWorkLogs({ cutoff: '2021-01-01T00:00:00.000Z' }).archived, []);
+});
