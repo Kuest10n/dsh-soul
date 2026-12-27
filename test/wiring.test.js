@@ -239,9 +239,12 @@ test('10 条用户消息 → 自动 pump → 1 job done + lesson + episode 绑�
   const llm = fakeLlm();
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
-    for (let i = 0; i < 9; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：以后回答先给结论。`));
-    assert.equal(jobsOf(env.store).length, 0);
-    ctx.emit('session/event', session(), userEvent(9, '第9句：以后都这样。'));
+    for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, i === 9 ? '第9句：以后都这样。' : `第${i}句：以后回答先给结论。`));
+    // G6：会话结束不再触发提炼——消息只落原话，任务由每日批处理（或手动「立即提炼」）入队。
+    assert.equal(jobsOf(env.store).length, 0, '消息不再自动入队');
+    const enq = await wiring.batchEnqueue();
+    assert.equal(enq.ok, true);
+    assert.equal(enq.enqueued, 1);
     const first = jobsOf(env.store);
     assert.equal(first.length, 1);
     assert.equal(first[0].from_msg_index, 0);
@@ -312,6 +315,8 @@ test('提炼范围继承：会话拿不到项目（原话只有 global）→ 整
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session('g1'), userEvent(i, `第${i}句：没有工作区归属的闲聊。`));
+    assert.equal(jobsOf(env.store, 'g1').length, 0, 'G6：消息不再自动入队');
+    await wiring.batchEnqueue();
     assert.equal(jobsOf(env.store, 'g1').length, 1, '入队不受范围影响');
     assert.equal(rawOf(env.store, 'g1').every((r) => r.scope === 'global'), true, '无工作区时原话落 global');
     assert.equal(env.store.getSessionProjectScope('g1'), null, '会话没有项目 scope');
@@ -334,7 +339,7 @@ test('提炼范围继承：会话拿不到项目（原话只有 global）→ 整
   } finally { wiring.dispose(); }
 });
 
-test('空闲触发：idle 且 ≥4 条未入队消息、空闲 > 10 分钟后 tick 入队并提炼；不足空闲/不足条数不触发', async () => {
+test('G6：空闲不再入队；每日批处理（batchEnqueue）把未提炼的原话整体入队并提炼', async () => {
   const env = makeEnv();
   const ctx = makeCtx({ workingDirectory: projWd });
   const llm = fakeLlm();
@@ -345,17 +350,14 @@ test('空闲触发：idle 且 ≥4 条未入队消息、空闲 > 10 分钟后 ti
     ctx.emit('session/event', session(), assistantEvent(1, [{ type: 'text', text: '祝学得顺利！' }]));
     ctx.emit('session/event', session(), userEvent(2, '我更喜欢指弹。'));
     ctx.emit('session/event', session(), assistantEvent(3, [{ type: 'text', text: '指弹很有味道。' }]));
-    assert.equal(jobsOf(env.store).length, 0, '2 条用户消息不触发 turns');
+    assert.equal(jobsOf(env.store).length, 0, '消息不触发入队');
     ctx.emit('agent/status', { agent: { id: 'a' }, status: 'running' });
-    clockNow = new Date(T0MS + 5 * 60000);
-    ctx.emit('agent/status', { agent: { id: 'a' }, status: 'idle' });
-    assert.equal(jobsOf(env.store).length, 0, '5 分钟不够空闲');
-    ctx.emit('agent/status', { agent: { id: 'a' }, status: 'idle' });
-    assert.equal(jobsOf(env.store).length, 0, '仅 2 条用户消息 < minIdleMessages(4)');
     clockNow = new Date(T0MS + 11 * 60000);
     ctx.emit('agent/status', { agent: { id: 'a' }, status: 'idle' });
+    assert.equal(jobsOf(env.store).length, 0, '空闲不再入队（G6）');
+    await wiring.batchEnqueue();
     const jobs = jobsOf(env.store);
-    assert.equal(jobs.length, 1, 'idle + 4 条消息 → 入队');
+    assert.equal(jobs.length, 1, '每日批处理把未提炼会话整体入队');
     assert.equal(jobs[0].status, 'pending');
     assert.equal(jobs[0].from_msg_index, 0);
     assert.equal(jobs[0].to_msg_index, 3);
@@ -415,13 +417,14 @@ test('定时器：intervalMs 小值自动 tick 触发空闲入队并 pump；disp
     ctx.emit('session/event', session(), assistantEvent(3, [{ type: 'text', text: '需要我帮忙吗？' }]));
     assert.equal(jobsOf(env.store).length, 0);
     assert.equal(wiring.getHealth().capture.timer, true);
-    clockNow = new Date(T0MS + 11 * 60000);
+    // G6：定时器只在「下次提炼」到点后跑每日批处理；把时钟拨到隔天 04:01 之后等它触发。
+    clockNow = new Date(T0MS + (24 + 4) * 60 * 60000 + 60000);
     let jobs = [];
-    for (let i = 0; i < 100 && jobs.length === 0; i += 1) {
-      await sleep(15);
+    for (let i = 0; i < 200 && jobs.length === 0; i += 1) {
+      await sleep(10);
       jobs = jobsOf(env.store);
     }
-    assert.equal(jobs.length, 1, '定时器驱动的 tick 应把空闲会话落盘');
+    assert.equal(jobs.length, 1, '每日排期到点后应把未提炼会话落盘');
     await wiring.pump();
     for (let i = 0; i < 50 && jobsOf(env.store)[0].status !== 'done'; i += 1) await sleep(10);
     assert.equal(jobsOf(env.store)[0].status, 'done');
@@ -473,6 +476,7 @@ test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式�
     assert.equal(health.llm.provider, 'dsh');
     assert.equal(health.llm.model, 'deepseek-chat');
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请用中文回复我。`));
+    await wiring.batchEnqueue();
     const res = await wiring.pump();
     assert.equal(res.processed, 1);
     assert.equal(dsh.calls.length, 1);
@@ -512,6 +516,7 @@ test('可选注入：apply 时服务缺失 → configured:false 且登记 ctx.in
     assert.equal(wiring.llm.configured, true);
     assert.equal(wiring.getHealth().llm.provider, 'dsh');
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `晚到服务的第${i}句。`));
+    await wiring.batchEnqueue();
     const res = await wiring.pump();
     assert.equal(res.processed, 1);
     assert.equal(jobsOf(env.store)[0].status, 'done');
@@ -543,6 +548,7 @@ test('提炼失败：fake llm 抛错 → job failed（attempts=1）不抛到宿�
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
   try {
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：随便聊聊。`));
+    await wiring.batchEnqueue();
     const res = await wiring.pump();
     assert.equal(res.ok, true);
     assert.equal(res.processed, 1);
@@ -646,6 +652,7 @@ test('index.js 接线冒烟：apply → registerTools + wiring + getHealth；事
 
   // 10 条用户消息经真实 runtime store 入库并触发入队；未配置 llm → 不被认领（attempts 仍 0）。
   for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session('idx'), userEvent(i, `冒烟测试第${i}句。`));
+  await wiring.batchEnqueue();
   const skipped = await wiring.pump();
   assert.equal(skipped.processed, 0);
   assert.equal(skipped.skipped, 'not_configured');
@@ -682,14 +689,15 @@ test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、
   };
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0 });
   try {
-    // 第 10 条触发 capture 入队并自动 schedulePump；mock LLM 一直悬挂
+    // G6：提炼由批处理入队；这里手动 pump 让 mock LLM 一直悬挂
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
+    await wiring.batchEnqueue();
     assert.equal(jobsOf(env.store).length, 1);
-    for (let i = 0; i < 100 && started.length === 0; i += 1) await sleep(5);
+    const inflight = wiring.pump();
+    for (let i = 0; i < 200 && started.length === 0; i += 1) await sleep(5);
     assert.equal(jobsOf(env.store)[0].status, 'running');
     assert.equal(started.length, 1);
     assert.equal(started[0].signal?.aborted, false, 'LLM 调用应携带 wiring 的中止 signal（注入的 client 也一样）');
-    const inflight = wiring.pump(); // 单飞：拿到同一个在飞 promise
     const d1 = wiring.dispose();
     assert.equal(wiring.disposed, true, 'dispose 的同步部分立即生效');
     assert.equal(typeof d1?.then, 'function', '有在飞 pump 时 dispose 返回收尾 Promise');
@@ -708,7 +716,7 @@ test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、
     assert.doesNotThrow(() => wiring.dispose());
     if (d2 && typeof d2.then === 'function') await d2;
     // wiring.dispose 不关 store：UI 仍可写
-    assert.equal(env.store.addMemory({ kind: 'fact', content: '关闭后 UI 仍可写', scope: 'global' }, 'ui').ok, true);
+    assert.equal(env.store.addMemory({ kind: 'rule', content: '关闭后 UI 仍可写', scope: 'global' }, 'ui').ok, true);
   } finally { wiring.dispose(); }
 });
 
@@ -723,9 +731,10 @@ test('dispose 宽限：LLM 永不结束且不响应 abort 时 dispose 按时返�
   };
   const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, disposeWaitMs: 30 });
   for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
-  for (let i = 0; i < 100 && jobsOf(env.store)[0].status !== 'running'; i += 1) await sleep(5);
-  assert.equal(jobsOf(env.store)[0].status, 'running');
+  await wiring.batchEnqueue();
   const inflight = wiring.pump();
+  for (let i = 0; i < 200 && jobsOf(env.store)[0].status !== 'running'; i += 1) await sleep(5);
+  assert.equal(jobsOf(env.store)[0].status, 'running');
   const t0 = Date.now();
   await wiring.dispose();
   assert.ok(Date.now() - t0 < 1000, 'dispose 应在短超时内返回，不等待悬挂的 LLM');
@@ -755,7 +764,9 @@ test('dispose 经由真实 createLlmClient(DSH) 路径：abort 传播到 prepare
   const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0 });
   try {
     for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
-    for (let i = 0; i < 100 && streamSignal === null; i += 1) await sleep(5);
+    await wiring.batchEnqueue();
+    wiring.pump();
+    for (let i = 0; i < 200 && streamSignal === null; i += 1) await sleep(5);
     assert.equal(jobsOf(env.store)[0].status, 'running');
     assert.ok(streamSignal instanceof AbortSignal);
     assert.equal(streamSignal.aborted, false);
@@ -766,5 +777,63 @@ test('dispose 经由真实 createLlmClient(DSH) 路径：abort 传播到 prepare
     assert.equal(jobsOf(env.store)[0].status, 'running');
     assert.equal(memoriesOf(env.store, 'lesson').length, 0);
     assert.equal(memoriesOf(env.store, 'summary').length, 0);
+  } finally { wiring.dispose(); }
+});
+
+test('G6：会话结束/消息不再触发提炼——原话照常入库，但不产生任何提炼任务', async () => {
+  const env = makeEnv();
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0 });
+  try {
+    for (let i = 0; i < 12; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
+    ctx.emit('agent/status', { type: 'agent/status', status: 'idle' });
+    ctx.emit('session/event', session(), { type: 'session/flush' });
+    await sleep(20);
+    assert.equal(rawOf(env.store).length, 12, '原话捕获逻辑不变：12 条都进了 raw_messages');
+    assert.equal(jobsOf(env.store).length, 0, 'G6 会话结束与消息都不再入队提炼任务');
+    assert.equal(llm.calls.length, 0, 'G6 也没有自动调用 LLM');
+  } finally { wiring.dispose(); }
+});
+
+test('G6：每日排期到点只产生一个批次任务，重复 tick 不会重复入队', async () => {
+  const env = makeEnv({ config: makeConfig({ capture: { schedule: { mode: 'daily', hour: 4, minute: 0 } } }) });
+  let nowMs = T0MS;
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(nowMs) });
+  try {
+    for (let i = 0; i < 12; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
+    assert.equal(jobsOf(env.store).length, 0, '未到点时不入队');
+    // 拨到「明天 04:00」之后
+    nowMs = T0MS + (24 + 4) * 60 * 60000 + 60000;
+    const first = await wiring.runDailyIfDue();
+    assert.equal(first.ok, true);
+    assert.equal(first.trigger, 'daily');
+    const jobs1 = jobsOf(env.store).length;
+    assert.ok(jobs1 >= 1, '到点后产生提炼任务');
+    const second = await wiring.runDailyIfDue();
+    assert.equal(second.skipped, 'not_due', '同一次到点只跑一批，下一 tick 立即变成未到点');
+    assert.equal(jobsOf(env.store).length, jobs1, '没有重复入队');
+  } finally { wiring.dispose(); }
+});
+
+test('G6：手动「立即提炼」产生一个批次并重置下次计时', async () => {
+  const env = makeEnv({ config: makeConfig({ capture: { schedule: { mode: 'daily', hour: 4, minute: 0 } } }) });
+  let nowMs = T0MS + 60 * 60000;
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(nowMs) });
+  try {
+    for (let i = 0; i < 12; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
+    const before = jobsOf(env.store).length;
+    const res = await wiring.extractNow();
+    assert.equal(res.ok, true);
+    assert.equal(res.trigger, 'manual');
+    assert.ok(res.enqueued >= 1, '手动提炼强制入队未提炼的原话');
+    assert.ok(jobsOf(env.store).length > before, '手动提炼确实产生任务');
+    const next = new Date(wiring.nextRunAt).getTime();
+    assert.ok(next > nowMs, '下次计时被重置到未来的每日时刻');
+    assert.equal(new Date(next).getHours(), 4, '重置后仍是 04:00 的每日时刻');
   } finally { wiring.dispose(); }
 });

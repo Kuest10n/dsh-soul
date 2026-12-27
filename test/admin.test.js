@@ -1354,3 +1354,33 @@ test('D1/D2：admin.update 接受类型与范围变更，写 retype 历史，并
   assert.equal(after.kind, 'lesson');
   assert.equal(after.scope, normalizeScope('project:E:/demo'));
 });
+
+test('G1/G6：快照带宿主工作区项目列表与提炼排期；extractNow 走 wiring', async () => {
+  const { store, db } = setup();
+  const calls = [];
+  const api = createAdminApi({
+    store, config: Config, now: () => NOW_MS,
+    projects: () => ([
+      { path: 'E:\\code\\App', title: 'App' },
+      { path: 'e:/CODE/app/', title: 'App' },
+      { path: 'F:/work/beta', title: 'beta' }
+    ]),
+    captureSchedule: () => ({ mode: 'daily', hour: 4, minute: 0, nextRunAt: '2026-12-28T00:00:00.000Z', lastBatchAt: '2026-12-27T00:00:00.000Z' }),
+    extractNow: () => { calls.push('extractNow'); return { ok: true, trigger: 'manual', enqueued: 2 }; }
+  });
+  const snap = api.snapshot({});
+  assert.ok(Array.isArray(snap.projects), '快照带 projects');
+  assert.equal(snap.projects.length, 2, 'G1 规范化后大小写/斜杠/尾斜杠相同的路径去重成一条');
+  assert.ok(snap.projects.every((p) => p.scope.indexOf('project:') === 0), 'G1 只给项目范围');
+  assert.equal(snap.projects[0].path, 'E:/code/App', 'G1 规范化路径（斜杠统一、盘符大写）');
+  assert.equal(snap.projects[0].name, 'App', 'G1 文件夹名');
+  assert.equal(snap.schedule.mode, 'daily', 'G6 快照带排期');
+  assert.equal(snap.schedule.hour, 4);
+  assert.equal(typeof api.extractNow, 'function', 'G6 面板动作 extractNow 存在');
+  const ran = await api.extractNow({});
+  assert.equal(ran.ok, true, 'G6 手动提炼返回 ok');
+  assert.equal(ran.batch.trigger, 'manual', 'G6 批次标记为 manual');
+  assert.equal(ran.batch.enqueued, 2, 'G6 透传 wiring 的入队数');
+  assert.deepEqual(calls, ['extractNow']);
+  db.close();
+});

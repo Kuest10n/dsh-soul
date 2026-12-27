@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 654, 'exact key count: … + v6 config-path/scope-label keys');
+  assert.equal(zk.length, 663, 'exact key count: … + G6 extract/next-extract keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -1282,9 +1282,8 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
   assert.ok(dlg, 'edit dialog is rendered');
   const editTextarea = findAll(dlg, (n) => n.type === 'textarea');
-  assert.ok(editTextarea.length >= 2);
+  assert.equal(editTextarea.length, 1, 'G4 之后编辑框只剩内容');
   assert.equal(editTextarea[0].props.value, '用户是杭州人');
-  assert.equal(editTextarea[1].props.value, '{\n  "city": "杭州"\n}');
   const selects = findAll(dlg, (n) => n.type === 'select');
   // D2：第一个下拉是类型（五个可写类型），第二个是重要度
   same(findAll(selects[0], (n) => n.type === 'option').map((o) => o.props.value), ['rule', 'preference', 'lore', 'lesson', 'summary']);
@@ -1331,7 +1330,7 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(addSelects[0].props.value, 'lore');
   assert.equal(addSelects[1].props.value, '3');
   assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'keys, valid_from, valid_to（范围改成分段控件）');
-  assert.equal(findAll(addDlg, (n) => n.type === 'textarea').length, 2, 'content + data');
+  assert.equal(findAll(addDlg, (n) => n.type === 'textarea').length, 1, 'content only（G4 已删除附加数据输入框）');
   // lore add shows the trigger-word field; profile is no longer creatable
   const loreTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'lore' }), error: '' } }));
   assert.ok(textOf(loreTree).includes(tr('form.keysLoreHint')));
@@ -2454,13 +2453,14 @@ test('v7: 对话框文案清理——范围只说单选、世界书改背景资�
   assert.equal(text.includes('duplicate_exact'), false, '不出现代码词 duplicate_exact');
   assert.equal(text.includes('留空等同'), false, '不出现 JSON 示例说明');
 
-  // 高级选项：默认收起，里面只有固定、生效时间、失效时间、附加数据
+  // 高级选项：默认收起，里面只有固定、生效时间、失效时间（G4 已删「附加此数据」）
   const adv = findByClass(dlg, 'ds-soul-fold')[0];
   assert.ok(adv, '存在高级选项折叠区');
   assert.notEqual(adv.props.open, true, '默认收起');
   assert.equal(textOf(findByClass(adv, 'ds-soul-fold__head')[0]), '高级选项');
   const advText = textOf(adv);
-  ['固定', '生效时间', '失效时间', '附加数据'].forEach((label) => assert.ok(advText.includes(label), '高级选项包含 ' + label));
+  ['固定', '生效时间', '失效时间'].forEach((label) => assert.ok(advText.includes(label), '高级选项包含 ' + label));
+  assert.equal(advText.includes('附加数据'), false, 'G4 已删除「附加此数据」输入框');
   // 主体里不再有这几个字段（固定勾选只在折叠区内出现一次）
   const checks = findAll(dlg, (n) => n.type === 'input' && n.props.type === 'checkbox');
   assert.equal(checks.length, 1, '固定勾选只出现一次');
@@ -2525,7 +2525,7 @@ test('D1–D4：编辑对话框的类型与范围都可改、无空白占位（D
   // D4：没有只读占位块，内容 textarea 紧跟范围控件之后
   assert.equal(findByClass(dlg, 'ds-soul-form__readonly').length, 0, 'D4 没有空白只读占位');
   const textareas = findAll(dlg, (n) => n.type === 'textarea');
-  assert.ok(textareas.length >= 2, 'D4 内容与数据两个输入区都在');
+  assert.equal(textareas.length, 1, 'D4 + G4 只剩内容输入区（附加数据已删）');
   assert.equal(textareas[0].props.value, '用户是摄影师');
 
   // D3：编辑时把类型改成 summary 且范围为全局 → 保存禁用 + 提示
@@ -2534,4 +2534,87 @@ test('D1–D4：编辑对话框的类型与范围都可改、无空白占位（D
   const save = findAll(bdlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
   assert.equal(save.props.disabled, true, 'D3 summary + 全局 → 保存禁用');
   assert.ok(textOf(bdlg).includes(tr('form.summaryGlobalBlocked')));
+});
+
+test('G1：项目下拉来自宿主工作区列表，按规范化路径去重，显示文件夹名 + 完整路径提示', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const item = { id: 101, kind: 'lore', scope: 'project:E:/code/app', content: '示例条目', keys: '示例', importance: 3, review: 'approved', archived: 0, version: 1, created_at: '2026-12-20T00:00:00.000Z', updated_at: '2026-12-20T00:00:00.000Z', pinned: 0, stale: 0, stale_reason: '', source_session: '', valid_from: null, valid_to: null, data: '{}', mode: 'global', keys_tokens: '' };
+  const s = snapOf(DS, {
+    tab: 'lore', stats: { counts: { lore: 1 } }, items: [item],
+    projects: [
+      { scope: 'project:E:/code/app', path: 'E:/code/app', name: 'app' },
+      { scope: 'project:e:/code/app', path: 'e:/code/app', name: 'app' },
+      { scope: 'project:E:/code/beta', path: 'E:/code/beta', name: 'beta' }
+    ]
+  });
+  const modal = { type: 'edit', id: 101, kind: 'lore', expectedVersion: 1, memory: item, error: '', form: { content: item.content, importance: '3', keys: '示例', pinned: false, valid_from: '', valid_to: '', kind: 'lore', scope: item.scope } };
+  const tree = appObj.View(baseC(win, { snap: s, modal }));
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  const sel = findAll(dlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.scope'))[0];
+  assert.ok(sel, 'G1 项目范围显示宿主项目下拉');
+  const opts = findAll(sel, (n) => n.type === 'option');
+  assert.equal(opts.length, 2, 'G1 大小写不同的同一路径去重后只剩两项');
+  assert.equal(opts[0].props.children, 'app', 'G1 下拉显示文件夹名');
+  assert.equal(opts[0].props.title, 'E:/code/app', 'G1 悬停提示给完整路径');
+  assert.equal(sel.props.title, 'E:/code/app', 'G1 下拉自身也带完整路径提示');
+});
+
+test('G2：宿主列表拿不到时回退库内范围去重，并保留手动输入项目路径入口', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const item = { id: 102, kind: 'lore', scope: 'project:E:/code/app', content: '示例条目', keys: '', importance: 3, review: 'approved', archived: 0, version: 1, created_at: '2026-12-20T00:00:00.000Z', updated_at: '2026-12-20T00:00:00.000Z', pinned: 0, stale: 0, stale_reason: '', source_session: '', valid_from: null, valid_to: null, data: '{}', mode: 'global', keys_tokens: '' };
+  const s = snapOf(DS, {
+    tab: 'lore', stats: { counts: { lore: 1 } }, items: [item], projects: [],
+    scopes: ['global', 'project:E:/code/app', 'project:e:/code/APP', 'project:E:/code/beta']
+  });
+  const modal = { type: 'edit', id: 102, kind: 'lore', expectedVersion: 1, memory: item, error: '', form: { content: item.content, importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '', kind: 'lore', scope: item.scope } };
+  const tree = appObj.View(baseC(win, { snap: s, modal }));
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  const sel = findAll(dlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.scope'))[0];
+  assert.ok(sel, 'G2 回退时仍给出项目下拉');
+  const opts = findAll(sel, (n) => n.type === 'option').map((o) => String(o.props.value));
+  assert.deepEqual(Array.from(new Set(opts.map((v) => v.toLowerCase()))).sort(), ['project:e:/code/app', 'project:e:/code/beta'], 'G2 回退列表按规范化路径去重');
+  const manual = findAll(dlg, (n) => n.type === 'input' && n.props['aria-label'] === tr('form.scopeManual'))[0];
+  assert.ok(manual, 'G2 保留下拉之外的「手动输入项目路径」入口');
+  assert.equal(manual.props.value, '', 'G2 手填框默认空（选了项目才写入）');
+});
+
+test('G4/G5：不暴露内部键名、无附加数据输入框；选全局时项目控件不占位', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, { tab: 'lore', stats: { counts: { lore: 1 } }, items: [], projects: [{ scope: 'project:E:/code/app', path: 'E:/code/app', name: 'app' }] });
+  const addForm = { kind: 'lore', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '' };
+  const addTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: addForm, error: '' } }));
+  const addDlg = findAll(addTree, (n) => n.props.role === 'dialog')[0];
+  const addText = textOf(addDlg);
+  for (const internal of ['valid_from', 'valid_to', 'pinned', 'source_session', 'keys_tokens']) {
+    assert.equal(addText.includes(internal), false, `G4 界面不出现内部键名 ${internal}`);
+  }
+  assert.ok(addText.includes('生效时间') && addText.includes('失效时间'), 'G4 只保留中文标签');
+  assert.equal(addText.includes('附加此数据'), false, 'G4 不再有「附加此数据 (JSON)」');
+  const textareas = findAll(addDlg, (n) => n.type === 'textarea');
+  assert.equal(textareas.length, 1, 'G4 新增框只剩内容输入');
+  // G5：全局范围时项目下拉与手填框都不渲染（隐藏且不占位）
+  assert.equal(findAll(addDlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.scope')).length, 0, 'G5 全局时无项目下拉');
+  assert.equal(findAll(addDlg, (n) => n.type === 'input' && n.props['aria-label'] === tr('form.scopeManual')).length, 0, 'G5 全局时无手填框');
+  const fields = findAll(addDlg, (n) => String(n.props.className || '').includes('ds-soul-form__field--tight'));
+  assert.ok(fields.length >= 1, 'G5 全局时范围字段用紧凑下边距，避免留白');
+  // 切到项目范围后控件出现
+  const projTree = appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { scope: 'project:E:/code/app' }), error: '' } }));
+  const projDlg = findAll(projTree, (n) => n.props.role === 'dialog')[0];
+  assert.ok(findAll(projDlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.scope')).length === 1, 'G5 项目范围才出现下拉');
+  assert.ok(findAll(projDlg, (n) => n.type === 'input' && n.props['aria-label'] === tr('form.scopeManual')).length === 1, 'G2 项目范围同时给出在手填入口');
 });
