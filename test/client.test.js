@@ -1286,8 +1286,11 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(editTextarea[0].props.value, '用户是杭州人');
   assert.equal(editTextarea[1].props.value, '{\n  "city": "杭州"\n}');
   const selects = findAll(dlg, (n) => n.type === 'select');
-  same(findAll(selects[0], (n) => n.type === 'option').map((o) => o.props.value), ['1', '2', '3', '4', '5']);
-  assert.equal(selects[0].props.value, '5');
+  // D2：第一个下拉是类型（五个可写类型），第二个是重要度
+  same(findAll(selects[0], (n) => n.type === 'option').map((o) => o.props.value), ['rule', 'preference', 'lore', 'lesson', 'summary']);
+  assert.equal(selects[0].props.value, 'lore');
+  same(findAll(selects[1], (n) => n.type === 'option').map((o) => o.props.value), ['1', '2', '3', '4', '5']);
+  assert.equal(selects[1].props.value, '5');
   const save = findAll(dlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
   assert.equal(save.props.disabled, false);
   assert.equal(findAll(dlg, (n) => n.type === 'input' && n.props.type === 'text').length, 3, 'keys + valid_from + valid_to');
@@ -1298,12 +1301,14 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(findAll(factDlg, (n) => n.type === 'input' && n.props.type === 'text').length, 2, 'valid_from + valid_to only');
   assert.ok(textOf(factDlg).includes(tr('form.keysOther')));
   assert.ok(textOf(factDlg).includes(tr('form.add.noteShort')));
-  // 旧事实：类型是只读文本「事实（旧）」，编辑对话框里没有可改类型的下拉
-  const factKindRow = findByClass(factDlg, 'ds-soul-form__readonly')[0];
-  assert.ok(factKindRow, '旧事实的类型以只读文本展示');
-  assert.ok(textOf(factKindRow).includes(tr('kind.fact')));
-  assert.ok(textOf(factDlg).includes(tr('form.kindLegacyHint')));
-  assert.equal(findAll(factDlg, (n) => n.type === 'option' && n.props.value === 'rule').length, 0, '编辑对话框不提供类型下拉');
+  // D2：旧事实行也给出类型下拉——五个可写类型 + 一个「事实（旧）」占位项，五类选项全在。
+  const factKindSelect = findAll(factDlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.kind'))[0];
+  assert.ok(factKindSelect, '编辑对话框提供类型下拉');
+  const factKindOptions = findAll(factKindSelect, (n) => n.type === 'option').map((n) => n.props.value);
+  for (const k of ['rule', 'preference', 'lore', 'lesson', 'summary']) assert.ok(factKindOptions.includes(k), '类型下拉含 ' + k);
+  assert.ok(textOf(factDlg).includes(tr('kind.fact')), '旧类型作为占位项显示');
+  assert.ok(textOf(factDlg).includes(tr('form.retypeNote')), 'D1 说明文案已改为「类型和范围随时可改」');
+  assert.equal(findAll(factDlg, (n) => n.props.role === 'radiogroup' && n.props['aria-label'] === tr('form.scope')).length, 1, 'D1 编辑对话框有范围控件');
 
   // add modal: kind + scope + content + importance + keys (kind-dependent)
   const addForm = { kind: 'lore', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '', data: '' };
@@ -1339,15 +1344,20 @@ test('app: View modals — confirm gating, report, edit/add/release/history/sens
   assert.equal(findAll(factAddDlg, (n) => n.type === 'input' && n.props.value === 'global').length, 0, 'scope is not a text input');
   assert.ok(textOf(factAddDlg).includes(tr('form.add.noteShort')));
 
-  // A6：类型不是协作规范时不能选全局——保存禁用 + 琥珀提示；协作规范可选全局
+  // D3：除会话摘要外都能选全局——lore + 全局可保存；summary + 全局保存禁用并提示
   const blockedSave = findAll(addDlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
-  assert.equal(blockedSave.props.disabled, true, 'lore + 全局 → 保存禁用');
-  assert.ok(textOf(addDlg).includes(tr('form.scopeGlobalBlocked')), '显示全局受限提示');
-  assert.ok(findByClass(addDlg, 'ds-soul-form__hint--warn').length >= 1, '提示用警示色');
+  assert.equal(blockedSave.props.disabled, false, 'lore + 全局 → 可保存（D3 放宽）');
+  assert.ok(textOf(addDlg).includes(tr('form.scopeSingle')), '非受限时显示普通提示');
+  const summaryAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'summary', keys: '' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
+  const summarySave = findAll(summaryAddDlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
+  assert.equal(summarySave.props.disabled, true, 'summary + 全局 → 保存禁用');
+  assert.ok(textOf(summaryAddDlg).includes(tr('form.summaryGlobalBlocked')), '提示「会话摘要只保存在项目范围内」');
+  assert.ok(findByClass(summaryAddDlg, 'ds-soul-form__hint--warn').length >= 1, '提示用警示色');
   const ruleAddDlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: Object.assign({}, addForm, { kind: 'rule' }), error: '' } })), (n) => n.props.role === 'dialog')[0];
   const ruleSave = findAll(ruleAddDlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
   assert.equal(ruleSave.props.disabled, false, 'rule + 全局 → 可保存');
-  assert.ok(textOf(ruleAddDlg).includes(tr('form.scopeSingle')), '非受限时显示普通提示');
+  const addKindOpts = findAll(ruleAddDlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.kind'))[0];
+  same(findAll(addKindOpts, (n) => n.type === 'option').map((o) => o.props.value), ['rule', 'preference', 'lore', 'lesson', 'summary']);
 
   // release modal: masked preview, content/kind/keys fields, note
   const relForm = { content: '', kind: 'fact', keys: '' };
@@ -2482,3 +2492,46 @@ test('v7: 危险操作用红色描边按钮；导入说明只留一句', () => {
   assert.equal(textOf(footer).includes('与现有内容重复的条目会被跳过'), false, '导入说明不再长篇');
 });
 
+test('D1–D4：编辑对话框的类型与范围都可改、无空白占位（D1 范围控件 / D2 类型下拉 / D4 布局）', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const item = { id: 82, kind: 'fact', scope: 'global', content: '用户是摄影师', keys: '', importance: 4, review: 'auto', archived: 0, version: 3, created_at: '2026-12-20T00:00:00.000Z', updated_at: '2026-12-20T00:00:00.000Z', pinned: 0, stale: 0, stale_reason: '', source_session: '', valid_from: null, valid_to: null, data: '{}', mode: 'global', keys_tokens: '' };
+  const s = snapOf(DS, { tab: 'profile', stats: { counts: { profile: 1 } }, items: [item] });
+  const modal = { type: 'edit', id: 82, kind: 'fact', expectedVersion: 3, memory: item, error: '', form: { content: item.content, importance: '4', keys: '', pinned: false, valid_from: '', valid_to: '', data: '{}', kind: 'fact', scope: 'global' } };
+  const tree = appObj.View(baseC(win, { snap: s, modal }));
+  const dlg = findAll(tree, (n) => n.props.role === 'dialog')[0];
+  assert.ok(dlg, '编辑对话框已渲染');
+  // D1：范围控件可见，当前值（全局）预选
+  const scopeGroup = findAll(dlg, (n) => n.props.role === 'radiogroup' && n.props['aria-label'] === tr('form.scope'))[0];
+  assert.ok(scopeGroup, 'D1 编辑对话框显示范围控件');
+  const checked = findAll(scopeGroup, (n) => n.type === 'button' && n.props['aria-checked'] === 'true');
+  assert.equal(checked.length, 1, 'D1 范围当前值已预选');
+  assert.ok(textOf(scopeGroup).includes(tr('form.scopeGlobal')));
+  // D2：类型下拉可改，五类全在，旧类型只作占位项
+  const kindSel = findAll(dlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.kind'))[0];
+  assert.ok(kindSel, 'D2 编辑对话框显示类型下拉');
+  const opts = findAll(kindSel, (n) => n.type === 'option').map((o) => o.props.value);
+  for (const k of ['rule', 'preference', 'lore', 'lesson', 'summary']) assert.ok(opts.includes(k), `D2 类型下拉含 ${k}`);
+  assert.equal(opts.includes('episode'), false, 'D2 废弃的 episode 不在下拉里');
+  assert.equal(kindSel.props.value, '', 'D2 旧类型以空的占位项呈现（label 是「事实（旧）」）');
+  assert.ok(textOf(kindSel).includes(tr('kind.fact')), 'D2 占位项显示旧类型名');
+  // D1 文案：不再出现「不可修改」，改成会记入历史
+  assert.ok(textOf(dlg).includes(tr('form.retypeNote')), 'D1 说明改成「类型和范围随时可改」');
+  assert.equal(textOf(dlg).includes('之后不可修改'), false, 'D1 旧说明已删除');
+  // D4：没有只读占位块，内容 textarea 紧跟范围控件之后
+  assert.equal(findByClass(dlg, 'ds-soul-form__readonly').length, 0, 'D4 没有空白只读占位');
+  const textareas = findAll(dlg, (n) => n.type === 'textarea');
+  assert.ok(textareas.length >= 2, 'D4 内容与数据两个输入区都在');
+  assert.equal(textareas[0].props.value, '用户是摄影师');
+
+  // D3：编辑时把类型改成 summary 且范围为全局 → 保存禁用 + 提示
+  const blocked = appObj.View(baseC(win, { snap: s, modal: Object.assign({}, modal, { form: Object.assign({}, modal.form, { kind: 'summary' }) }) }));
+  const bdlg = findAll(blocked, (n) => n.props.role === 'dialog')[0];
+  const save = findAll(bdlg, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.save'))[0];
+  assert.equal(save.props.disabled, true, 'D3 summary + 全局 → 保存禁用');
+  assert.ok(textOf(bdlg).includes(tr('form.summaryGlobalBlocked')));
+});

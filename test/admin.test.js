@@ -1315,3 +1315,42 @@ test('dismissBlocked：忽略一条已拦截记录（列表移除、相邻记录
   assert.equal(after.items[0].preview, '乙…', '只删掉被点的那条');
   assert.equal(api.snapshot({ tab: 'blocked' }).tabs.find((t) => t.key === 'blocked').count, 1);
 });
+
+test('D1/D2：admin.update 接受类型与范围变更，写 retype 历史，并拒绝非法组合', () => {
+  const { api, db, store } = setup();
+  const row = addOldMemory(store, { kind: 'fact', scope: 'global', content: '旧事实条目甲' });
+  // D2：旧事实改成经验教训，历史记 op=retype 与方向
+  const rowVersion = db.prepare('SELECT version FROM memories WHERE id = ?').get(row.id).version;
+  const r1 = api.update(row.id, { kind: 'lesson' }, rowVersion);
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  const d1 = api.detail(row.id);
+  assert.equal(d1.memory.kind, 'lesson');
+  assert.equal(d1.history[0].op, 'retype');
+  const rt = d1.history[0].snapshot.retype;
+  assert.equal(rt.from, 'fact');
+  assert.equal(rt.to, 'lesson');
+  // D1：范围也能改，并按规范化后的值落库
+  const r2 = api.update(row.id, { scope: 'project:E:/demo' }, d1.memory.version);
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  const d2 = api.detail(row.id);
+  assert.equal(d2.memory.scope, normalizeScope('project:E:/demo'));
+  assert.ok(d2.history.some((h) => h.op === 'update' || h.op === 'retype'), '范围改动有历史');
+  // 五类之外的类型 → invalid
+  const bad1 = api.update(row.id, { kind: 'episode' }, d2.memory.version);
+  assert.equal(bad1.error, 'invalid');
+  // 会话摘要不能是全局
+  const bad2 = api.update(row.id, { kind: 'summary', scope: 'global' }, d2.memory.version);
+  assert.equal(bad2.error, 'invalid');
+  assert.ok(String(bad2.message).includes('项目范围'), bad2.message);
+  // 背景资料必须有触发词
+  const bad3 = api.update(row.id, { kind: 'lore' }, d2.memory.version);
+  assert.equal(bad3.error, 'invalid');
+  assert.ok(String(bad3.message).includes('触发词'), bad3.message);
+  // 版本冲突仍然拦（未带 expectedVersion 之外的版本）
+  const stale = api.update(row.id, { content: 'x' }, 999);
+  assert.equal(stale.error, 'version_conflict');
+  // 库行没有被非法请求改动
+  const after = db.prepare('SELECT kind, scope FROM memories WHERE id = ?').get(row.id);
+  assert.equal(after.kind, 'lesson');
+  assert.equal(after.scope, normalizeScope('project:E:/demo'));
+});
