@@ -126,6 +126,27 @@ export function apply(ctx, config = {}) {
                 return null;
               }
             },
+            // G1：项目下拉的数据源 = 宿主本地工作区注册表（只读；取不到时返回空数组，客户端回退到库内 scopes）。
+            projects: () => {
+              try {
+                const registry = serviceOf(ctx, 'workspaceRegistry');
+                return registry && typeof registry.list === 'function' ? registry.list() : [];
+              } catch {
+                return [];
+              }
+            },
+            // G6：提炼排期与「立即提炼」都来自 wiring（每日一次；手动触发会重置计时）。
+            captureSchedule: () => {
+              try {
+                const health = wiring && typeof wiring.getHealth === 'function' ? wiring.getHealth() : null;
+                return health?.capture?.schedule ?? null;
+              } catch {
+                return null;
+              }
+            },
+            extractNow: () => (wiring && typeof wiring.extractNow === 'function'
+              ? wiring.extractNow()
+              : Promise.resolve({ ok: false, error: 'unavailable' })),
           });
           adminRoutes = registerAdminRoutes(ctx, { api, log: (m) => { try { ctx?.logger?.info?.(m); } catch { /* ignore */ } } });
         } catch (err) {
