@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 667, 'exact key count: … + G6 extract/next-extract keys');
+  assert.equal(zk.length, 688, 'exact key count: … + L1/L2 extract-status and model-route keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -667,7 +667,7 @@ test('app: Panel initial render shows loading, 7 tabs, styles hook; no fetch bef
   const statuses = findAll(tree, (n) => n.props.role === 'status');
   assert.ok(statuses.length >= 1);
   // the first effect injects the stylesheet (ensureStyles is idempotent)
-  assert.equal(record.effects.length, 9, '… + 「更多 ▾」点外部收起监听');
+  assert.equal(record.effects.length, 10, '… + 「更多 ▾」外部收起、L2 模型列表拉取');
   record.effects[0].fn();
   assert.equal(win.document.head.children.length, 1);
   assert.equal(win.document.head.children[0].id, 'ds-soul-style');
@@ -697,7 +697,7 @@ test('app: Panel search submits the typed query and refetches with it (regressio
   const { win, DS } = loadBundle();
   const urls = [];
   win.fetch = async (url) => {
-    urls.push(String(url));
+    if (String(url).includes('/panel')) urls.push(String(url));
     return { status: 200, ok: true, text: async () => JSON.stringify({ ok: true, tab: 'pending', items: [], total: 0 }) };
   };
   // Stateful hook runtime: setters re-render the same Panel, effects run when their deps change.
@@ -1160,7 +1160,7 @@ test('app: search debounces 300ms and Esc clears the query (redesign)', async ()
   const { win, DS } = loadBundle();
   const urls = [];
   win.fetch = async (url) => {
-    urls.push(String(url));
+    if (String(url).includes('/panel')) urls.push(String(url));
     return { status: 200, ok: true, text: async () => JSON.stringify({ ok: true, tab: 'profile', items: [], total: 0 }) };
   };
   const timers = [];
@@ -1168,7 +1168,7 @@ test('app: search debounces 300ms and Esc clears the query (redesign)', async ()
   win.clearTimeout = (id) => { if (timers[id]) timers[id].cancelled = true; };
   const rt = statefulPanel(win, DS);
   await flush();
-  assert.equal(urls.length, 1, 'initial load fetches once');
+  assert.equal(urls.filter((u) => u.includes('/panel')).length, 1, 'initial load fetches the panel once');
   const searchInput = () => findAll(rt.tree, (n) => n.type === 'input' && n.props.type === 'search')[0];
 
   searchInput().props.onChange({ target: { value: 'ab' } });
@@ -2688,4 +2688,35 @@ test('K4：拦截队列的文案是「拦截待处理」，不再叫「已拦截
   assert.equal(tr('badge.blocked'), '拦截待处理');
   assert.ok(tr('toast.rejectedInto').includes('拦截待处理'), '拒绝提示指向新名字');
   assert.equal(tr('toast.rejectedInto').includes('已拦截'), false);
+});
+
+// —— L1：提炼状态不能只有一颗灰点，未就绪要说清是哪一种未就绪 ——
+test('L1 文案：未配置模型 / 未选中模型 / 捕获关闭 / 缺密钥 各自有话说', () => {
+  const win = loadHelpers();
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+
+  const notConfigured = DS.util.extractStatus(tr, { status: { ready: false, reason: 'not_configured' }, llm: null });
+  assert.equal(notConfigured.ready, false);
+  assert.ok(notConfigured.text.includes(tr('diag.extractNotReady')), notConfigured.text);
+  assert.ok(notConfigured.text.includes(tr('diag.extractReason.notConfigured')), notConfigured.text);
+
+  const noModel = DS.util.extractStatus(tr, { status: { ready: false, reason: 'no_model_selected' } });
+  assert.ok(noModel.text.includes(tr('diag.extractReason.noModel')), noModel.text);
+
+  const captureOff = DS.util.extractStatus(tr, { status: { ready: false, reason: 'capture_disabled' } });
+  assert.ok(captureOff.text.includes(tr('diag.extractReason.captureOff')), captureOff.text);
+
+  const noKey = DS.util.extractStatus(tr, { status: { ready: false, reason: 'error', error: { code: 'PROVIDER_ERROR', message: 'no credential for provider route "a2a"' } } });
+  assert.ok(noKey.text.includes(tr('diag.extractReason.noKey')), noKey.text);
+
+  const ok = DS.util.extractStatus(tr, { status: { ready: true, claimed: 3 } });
+  assert.equal(ok.ready, true);
+  assert.ok(ok.text.includes(tr('diag.extractReady')), ok.text);
+  assert.ok(ok.text.includes(tr('diag.extractClaimed', { n: 3 })), ok.text);
+
+  // 老服务端没有 extract 字段：说「未知」，不要假装就绪。
+  const unknown = DS.util.extractStatus(tr, null);
+  assert.equal(unknown.ready, null);
+  assert.equal(unknown.text, tr('diag.extractUnknown'));
 });

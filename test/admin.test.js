@@ -1444,3 +1444,62 @@ test('K3：上次批次结果从库里取（captureUsage 不提供它时也一�
   assert.equal(snap2.usage.lastOk, 5);
   void db;
 });
+
+// —— L1：快照带「提炼状态」，未就绪原因原样透出（诊断行据此说人话） ——
+test('L1：snapshot 带 extract.status 与 extract.llm', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const api = createAdminApi({
+    store, config: Config, now: () => NOW_MS,
+    extractState: () => ({ at: '2026-12-27T10:00:00.000Z', ready: false, reason: 'not_configured', claimed: 0, error: null }),
+    llm: { status: () => ({ provider: 'a2a', model: 'm1', configured: true, reason: null }) },
+  });
+  const r = api.snapshot({ tab: 'pending' });
+  assert.equal(r.ok, true);
+  assert.equal(r.extract.status.ready, false);
+  assert.equal(r.extract.status.reason, 'not_configured');
+  assert.ok(r.extract.llm && typeof r.extract.llm === 'object', 'llm 线路描述随快照下发');
+});
+
+// —— L2：模型列表来源、成对写入、线路测试透传 ——
+test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const writes = [];
+  let probed = 0;
+  const api = createAdminApi({
+    store, config: Config, now: () => NOW_MS,
+    modelCatalog: async () => ({
+      default: { provider: 'a2a', model: 'm1' },
+      groups: [{ id: 'a2a', name: 'A2A', models: [{ id: 'm1', name: 'M1' }] }],
+      failures: [],
+    }),
+    setLlmModel: async (provider, model) => { writes.push([provider, model]); return { ok: true }; },
+    probeLlm: async () => { probed += 1; return { ok: true, model: 'M1', text: 'OK' }; },
+  });
+
+  const opts = await api.modelOptions();
+  assert.equal(opts.ok, true);
+  assert.ok(String(opts.source).includes('catalog'), '来源必须写清楚：' + opts.source);
+  assert.equal(opts.groups[0].provider, 'a2a');
+  assert.equal(opts.groups[0].models[0].id, 'm1');
+
+  // 半吊子写入直接拒绝，不落配置。
+  const half = await api.setExtractModel({ provider: 'a2a' });
+  assert.equal(half.ok, false);
+  assert.equal(writes.length, 0);
+
+  const chosen = await api.setExtractModel({ provider: 'a2a', model: 'm1' });
+  assert.equal(chosen.ok, true);
+  assert.deepEqual(writes[0], ['a2a', 'm1']);
+  // 空 -> 跟随宿主默认（两键都清掉）。
+  const follow = await api.setExtractModel({ provider: '', model: '' });
+  assert.equal(follow.ok, true);
+  assert.deepEqual(writes[1], [null, null]);
+
+  const probe = await api.testExtractRoute();
+  assert.equal(probe.ok, true);
+  assert.equal(probe.probe.ok, true);
+  assert.equal(probe.probe.model, 'M1');
+  assert.equal(probed, 1);
+});

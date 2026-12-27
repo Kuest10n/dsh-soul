@@ -449,3 +449,28 @@ test('E1：parseExtraction 把 kind=episode 的 ops 映射为 summary，过短�
   assert.equal(short.stats.droppedReasons.bad_kind, 1);
   assert.equal(short.stats.remappedKind, 0);
 });
+
+// —— L2：提炼模型可选（显式 provider/model 走宿主内部线路，跟随默认时行为不变） ——
+test('L2 route: 显式 provider+model 走宿主线路；有宿主时 configured，无宿主时未配置', () => {
+  const pinned = resolveLlmRoute({ provider: 'a2a', model: 'WorkBuddyIntl-deepseek-v4.1-flash' }, { hasDsh: true });
+  assert.equal(pinned.provider, 'dsh');
+  assert.equal(pinned.configured, true);
+  assert.equal(pinned.reason, 'dsh_explicit');
+  assert.equal(pinned.model, 'WorkBuddyIntl-deepseek-v4.1-flash');
+
+  const noDsh = resolveLlmRoute({ provider: 'a2a', model: 'WorkBuddyIntl-deepseek-v4.1-flash' }, { hasDsh: false });
+  assert.equal(noDsh.provider, 'none');
+  assert.equal(noDsh.configured, false);
+  assert.equal(noDsh.reason, 'dsh_unavailable');
+});
+
+test('L2 route: 跟随默认（auto）时与现在一致', () => {
+  const withDsh = resolveLlmRoute({ provider: 'auto' }, { hasDsh: true });
+  assert.equal(withDsh.provider, 'dsh');
+  assert.equal(withDsh.reason, 'dsh_internal');
+  // 显式 provider 却缺 model 不算选定：视为未配置（服务端的 setExtractModel 也会拒绝半吊子写入）。
+  const half = resolveLlmRoute({ provider: 'a2a', model: '' }, { hasDsh: true });
+  assert.equal(half.provider, 'none');
+  assert.equal(half.configured, false);
+  assert.equal(half.reason, 'unknown_provider');
+});
