@@ -56,6 +56,13 @@ function serviceOf(ctx, name) {
 function initWiring(ctx, store, config) {
   try {
     const wiring = createWiring(ctx, { store, config });
+    // H1：启动后立刻检查一次每日排期；关机期间错过的排期在这里补跑一个批次（失败只记警告）。
+    try {
+      const p = typeof wiring.startupCatchUp === 'function' ? wiring.startupCatchUp() : null;
+      if (p && typeof p.catch === 'function') p.catch((err) => warn(ctx, `启动补跑提炼失败（已隔离）：${errText(err)}`));
+    } catch (err) {
+      warn(ctx, `启动补跑提炼失败（已隔离）：${errText(err)}`);
+    }
     return wiring;
   } catch (err) {
     warn(ctx, `捕获/提炼接线初始化失败（捕获与提炼停用，注入与工具不受影响）：${errText(err)}`);

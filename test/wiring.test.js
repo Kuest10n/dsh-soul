@@ -805,8 +805,8 @@ test('G6：每日排期到点只产生一个批次任务，重复 tick 不会重
   try {
     for (let i = 0; i < 12; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
     assert.equal(jobsOf(env.store).length, 0, '未到点时不入队');
-    // 拨到「明天 04:00」之后
-    nowMs = T0MS + (24 + 4) * 60 * 60000 + 60000;
+    // 拨到「当天 04:01」（准点后 1 分钟，属于准点批次而不是补跑）
+    { const d = new Date(nowMs); d.setDate(d.getDate() + 1); d.setHours(4, 1, 0, 0); nowMs = d.getTime(); }
     const first = await wiring.runDailyIfDue();
     assert.equal(first.ok, true);
     assert.equal(first.trigger, 'daily');
@@ -836,4 +836,36 @@ test('G6：手动「立即提炼」产生一个批次并重置下次计时', asy
     assert.ok(next > nowMs, '下次计时被重置到未来的每日时刻');
     assert.equal(new Date(next).getHours(), 4, '重置后仍是 04:00 的每日时刻');
   } finally { wiring.dispose(); }
+});
+
+test('H1：错过排期（关机跨过 04:00）后启动只补跑一个批次，之后恢复为未到点', async () => {
+  const env = makeEnv({ config: makeConfig({ capture: { schedule: { mode: 'daily', hour: 4, minute: 0 } } }) });
+  // 第一次启动：昨天 04:00 之后没跑过任何批次 → 上次提炼时间是空的
+  let nowMs = T0MS;
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm();
+  const day1 = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(nowMs) });
+  try {
+    for (let i = 0; i < 12; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请记住我偏好简短。`));
+    // 模拟 DSH 停机：时钟直接跨过当天 04:00，期间没有任何 tick
+    { const d = new Date(nowMs); d.setDate(d.getDate() + 2); d.setHours(9, 0, 0, 0); nowMs = d.getTime(); }
+    const first = await day1.startupCatchUp();
+    assert.equal(first.ok, true);
+    assert.equal(first.trigger, 'catchup', '跨过排期后启动 → 补跑');
+    assert.ok(first.enqueued >= 1, '补跑把未提炼的原话入队');
+    const jobsAfterCatchUp = jobsOf(env.store).length;
+    assert.ok(jobsAfterCatchUp >= 1);
+    const again = await day1.runDailyIfDue();
+    assert.equal(again.skipped, 'not_due', '补跑后同一天内不再重复入队');
+    assert.equal(jobsOf(env.store).length, jobsAfterCatchUp, '没有第二个批次');
+    // 重启一次（新的 wiring 实例）：上次提炼时间已持久化，仍然不补跑
+    const day2 = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(nowMs) });
+    try {
+      const restart = await day2.startupCatchUp();
+      assert.equal(restart.skipped, 'not_due', 'H1 重启后靠持久化的上次提炼时间判定，不重复补跑');
+      assert.equal(jobsOf(env.store).length, jobsAfterCatchUp, '重启也没有新增批次任务');
+      const meta = env.store.db.prepare("SELECT value FROM meta WHERE key = 'capture.lastBatchAt'").get();
+      assert.ok(meta && typeof meta.value === 'string', 'H1 上次提炼时间持久化在 meta 表');
+    } finally { day2.dispose(); }
+  } finally { day1.dispose(); }
 });
