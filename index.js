@@ -173,6 +173,34 @@ export function apply(ctx, config = {}) {
             extractNow: () => (wiring && typeof wiring.extractNow === 'function'
               ? wiring.extractNow()
               : Promise.resolve({ ok: false, error: 'unavailable' })),
+            // L1：提炼状态来自 pump 落库的记录（未就绪也要说清原因）。
+            extractState: () => {
+              try { return wiring && typeof wiring.pumpState === 'function' ? wiring.pumpState() : null; } catch { return null; }
+            },
+            // L2：模型列表与线路测试。
+            modelCatalog: () => {
+              const svc = getService(ctx, 'modelController');
+              if (!svc || typeof svc.catalog !== 'function') return Promise.resolve(null);
+              return svc.catalog();
+            },
+            probeLlm: () => (wiring && typeof wiring.probeLlm === 'function' ? wiring.probeLlm() : Promise.resolve({ ok: false, code: 'unavailable', message: '提炼未接线' })),
+            // L2：把选择写回 profile 的插件配置（llm.provider / llm.model）。
+            setLlmModel: async (provider, model) => {
+              const editor = getService(ctx, 'configEditor');
+              if (!editor || typeof editor.edit !== 'function') return { ok: false, error: 'unavailable', message: '宿主未提供 configEditor' };
+              const list = typeof editor.entries === 'function' ? editor.entries() : [];
+              const entry = list.find((e) => String(e?.name ?? '') === 'dsh-soul' || String(e?.name ?? '').endsWith('/dsh-soul'))
+                ?? list.find((e) => String(e?.name ?? '').includes('dsh-soul'))
+                ?? list.find((e) => String(e?.id ?? '').includes('dsh-soul'));
+              if (!entry) return { ok: false, error: 'unavailable', message: '未找到本插件的配置条目' };
+              await editor.edit(entry, (current) => {
+                const llmCfg = Object.assign({}, current?.llm ?? {});
+                if (provider && model) { llmCfg.provider = provider; llmCfg.model = model; }
+                else { delete llmCfg.provider; delete llmCfg.model; }
+                return Object.assign({}, current ?? {}, { llm: llmCfg });
+              });
+              return { ok: true };
+            },
           });
           adminRoutes = registerAdminRoutes(ctx, { api, log: (m) => { try { ctx?.logger?.info?.(m); } catch { /* ignore */ } } });
         } catch (err) {
