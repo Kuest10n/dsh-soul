@@ -2619,6 +2619,45 @@ test('G4/G5：不暴露内部键名、无附加数据输入框；选全局时项
   assert.ok(findAll(projDlg, (n) => n.type === 'input' && n.props['aria-label'] === tr('form.scopeManual')).length === 1, 'G2 项目范围同时给出在手填入口');
 });
 
+test('J3：全局范围时项目区块不存在且不留占位', () => {
+  const { win, DS } = loadBundle();
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, { tab: 'lore', stats: { counts: { lore: 1 } }, items: [], projects: [{ scope: 'project:E:/code/app', path: 'E:/code/app', name: 'app' }] });
+  const form = { kind: 'lore', scope: 'global', content: '', importance: '3', keys: '', pinned: false, valid_from: '', valid_to: '' };
+  const dlg = findAll(appObj.View(baseC(win, { snap: s, modal: { type: 'add', form: form, error: '' } })), (n) => n.props.role === 'dialog')[0];
+  // 1) 项目容器本身不存在（不是隐藏，也不是空 div）
+  assert.equal(findAll(dlg, (n) => String(n.props.className || '').includes('ds-soul-form__scope')).length, 0, '全局时不应有项目容器');
+  // 2) 范围字段后面紧跟内容字段：中间没有任何占位元素
+  const formNode = findAll(dlg, (n) => String(n.props.className || '') === 'ds-soul-form')[0];
+  const kids = Array.isArray(formNode.props.children) ? formNode.props.children : [formNode.props.children];
+  const scopeIdx = kids.findIndex((n) => n && String(n.props && n.props.className || '').includes('ds-soul-form__field--tight'));
+  assert.ok(scopeIdx >= 0, '范围字段应使用紧凑标记');
+  const after = kids[scopeIdx + 1];
+  assert.ok(after && String(after.props && after.props.className || '') === 'ds-soul-form__field', '范围字段后应直接是内容字段');
+  assert.equal(findAll(after, (n) => n.type === 'textarea').length, 1, '紧随其后的就是内容框');
+  // 3) 样式层：纵向字段不得带 flex-basis，否则在纵向 flex 里被撑出空白（本次回归点）
+  assert.ok(DS.CSS.includes('.ds-soul-form__field{ display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; flex: 0 0 auto'), '字段基础规则不能带 flex-basis');
+  assert.ok(DS.CSS.includes('.ds-soul-form__row > .ds-soul-form__field{ flex: 1 1 160px'), '并排字段仍按 160px 均分');
+});
+
+test('J4：没有跑过批次也常显两行用量', () => {
+  const { win, DS } = loadBundle();
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const tr = DS.i18n.makeTranslator('zh');
+  const s = snapOf(DS, { tab: 'lore', stats: { counts: { lore: 1 } }, items: [], usage: null });
+  const tree = appObj.View(baseC(win, { snap: s }));
+  const text = textOf(tree);
+  assert.ok(text.includes(tr('diag.lastBatch')) && text.includes('成功 0 / 失败 0'), '上次提炼应常显 0/0');
+  assert.ok(text.includes(tr('diag.todayChars')) && text.includes('约 0.0 万字符'), '今日提炼应常显 0.0');
+  // 有真实用量时按数值显示
+  const s2 = snapOf(DS, { stats: { counts: { lore: 1 } }, items: [], usage: { lastOk: 3, lastFail: 1, todayChars: 25000, pending: 2 } });
+  const text2 = textOf(appObj.View(baseC(win, { snap: s2 })));
+  assert.ok(text2.includes('成功 3 / 失败 1'), '有数据时显示实际值');
+  assert.ok(text2.includes('约 2.5 万字符'), '字符量按万折算');
+});
+
 test('I3：快照 usage 归一化（缺字段即 null），文案键齐全', () => {
   const { DS } = loadBundle();
   const full = DS.util.normalizeSnapshot(rawSnapshot({ usage: { todayChars: 23456, pending: 7, lastOk: 12, lastFail: 3, lastSplit: 1 } }));
