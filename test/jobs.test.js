@@ -320,7 +320,7 @@ test('addEpisode：权限/校验、首次新增（llm 与 system 偏差）、注
   assert.equal(r1.review, 'auto');
   assert.ok(Number.isInteger(r1.id));
   const row = { ...store.db.prepare('SELECT * FROM memories WHERE id = ?').get(r1.id) };
-  assert.equal(row.kind, 'episode');
+  assert.equal(row.kind, 'summary');
   assert.equal(row.scope, 'global');
   assert.equal(row.content, '本周完成了检索层');
   assert.equal(row.origin, 'llm');
@@ -633,4 +633,17 @@ test('M3 recoverJobs 把 dropped 范围视为已覆盖（不复活死信）；re
   const e2 = strict.addEpisode({ jobId: q2.id, content: '系统写的进展', data: {} }, 'system');
   assert.equal(e2.ok, true); assert.equal(e2.review, 'auto');
   assert.equal(memRow(e2.id).review, 'auto');
+});
+
+test('E1：addEpisode 一律落库为 kind=summary，库中不产生 episode 行（jobs 57/59/60 的回归）', () => {
+  const store = makeStore();
+  const job = store.enqueueJob({ sessionId: 'sess-e1', from: 0, to: 0, now: T0 });
+  const r = store.addEpisode({ jobId: job.id, content: '本阶段完成 E1 旧类型写入封堵，episode 不再落库', data: { summary: '完成 E1 封堵' }, scope: 'global' }, 'llm');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const kindsRes = store.db.prepare('SELECT kind, count(*) AS n FROM memories GROUP BY kind').all();
+  const byKind = Object.fromEntries(kindsRes.map((x) => [x.kind, x.n]));
+  assert.equal(byKind.episode, undefined, `不应产生 episode 行：${JSON.stringify(byKind)}`);
+  assert.equal(byKind.summary, 1);
+  assert.equal(store.db.prepare('SELECT kind FROM memories WHERE id = ?').get(r.id).kind, 'summary');
+  assert.equal(store.getLatestEpisode().id, r.id, 'getLatestEpisode 仍能取到会话摘要行');
 });

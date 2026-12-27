@@ -256,7 +256,7 @@ test('10 条用户消息 → 自动 pump → 1 job done + lesson + episode 绑�
     assert.equal(job.claimed_at, null);
     assert.equal(job.last_error, null);
     const lessons = memoriesOf(env.store, 'lesson');
-    const episodes = memoriesOf(env.store, 'episode');
+    const episodes = memoriesOf(env.store, 'summary');
     assert.equal(lessons.length, 1);
     assert.equal(lessons[0].content, '用户希望回答先给结论再看论证');
     assert.equal(lessons[0].origin, 'llm');
@@ -324,7 +324,7 @@ test('提炼范围继承：会话拿不到项目（原话只有 global）→ 整
     assert.equal(job.episode_memory_id, null);
     assert.equal(memoriesOf(env.store, 'lesson').length, 0);
     assert.equal(memoriesOf(env.store, 'fact').length, 0);
-    assert.equal(memoriesOf(env.store, 'episode').length, 0);
+    assert.equal(memoriesOf(env.store, 'summary').length, 0);
     assert.equal(llm.calls.length, 0, '拿不到项目时不应调用模型');
     assert.ok(logs.some((m) => m.includes('提炼跳过')), `应记录「提炼跳过」日志，实际：${logs.join(' | ')}`);
     const health = wiring.getHealth();
@@ -362,7 +362,7 @@ test('空闲触发：idle 且 ≥4 条未入队消息、空闲 > 10 分钟后 ti
     const res = await wiring.pump();
     assert.equal(res.processed, 1);
     assert.equal(jobsOf(env.store)[0].status, 'done');
-    assert.equal(memoriesOf(env.store, 'episode').length, 1);
+    assert.equal(memoriesOf(env.store, 'summary').length, 1);
     assert.equal(llm.calls.length, 1);
     assert.ok(llm.calls[0].user.includes('我最近在学吉他。'));
     assert.ok(llm.calls[0].user.includes('指弹很有味道。'), '助手原话也在范围内');
@@ -425,7 +425,7 @@ test('定时器：intervalMs 小值自动 tick 触发空闲入队并 pump；disp
     await wiring.pump();
     for (let i = 0; i < 50 && jobsOf(env.store)[0].status !== 'done'; i += 1) await sleep(10);
     assert.equal(jobsOf(env.store)[0].status, 'done');
-    assert.equal(memoriesOf(env.store, 'episode').length, 1);
+    assert.equal(memoriesOf(env.store, 'summary').length, 1);
     wiring.dispose();
     // dispose 后直接往库里塞一条未覆盖原话：若定时器还活着会把它入队
     env.store.addRawMessage({ sessionId: 's1', msgIndex: 4, role: 'assistant', text: '退出后的新原话', createdAt: at(11) });
@@ -490,8 +490,8 @@ test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式�
     assert.equal(memoriesOf(env.store, 'lesson').length, 1);
     assert.equal(memoriesOf(env.store, 'lesson')[0].content, '用户偏好简洁的直接结论');
     assert.equal(memoriesOf(env.store, 'lesson')[0].scope, PROJ_SCOPE);
-    assert.equal(memoriesOf(env.store, 'episode').length, 1);
-    assert.equal(job.episode_memory_id, memoriesOf(env.store, 'episode')[0].id);
+    assert.equal(memoriesOf(env.store, 'summary').length, 1);
+    assert.equal(job.episode_memory_id, memoriesOf(env.store, 'summary')[0].id);
   } finally { wiring.dispose(); }
 });
 
@@ -515,7 +515,7 @@ test('可选注入：apply 时服务缺失 → configured:false 且登记 ctx.in
     const res = await wiring.pump();
     assert.equal(res.processed, 1);
     assert.equal(jobsOf(env.store)[0].status, 'done');
-    assert.equal(memoriesOf(env.store, 'episode').length, 1);
+    assert.equal(memoriesOf(env.store, 'summary').length, 1);
     assert.equal(dsh.calls.length, 1);
   } finally { wiring.dispose(); }
 });
@@ -559,7 +559,7 @@ test('提炼失败：fake llm 抛错 → job failed（attempts=1）不抛到宿�
     assert.ok(health.capture.lastJobError.code);
     assert.ok(health.capture.lastJobError.message.includes('boom'));
     assert.equal(health.capture.lastPump.failed, 1);
-    assert.equal(memoriesOf(env.store, 'episode').length, 0);
+    assert.equal(memoriesOf(env.store, 'summary').length, 0);
     // 退避未到期不认领
     const again = await wiring.pump();
     assert.equal(again.processed, 0);
@@ -607,7 +607,7 @@ test('启动恢复：已有 done 任务的会话存在未覆盖原话 → create
     const res = await wiring.pump();
     assert.equal(res.processed, 1);
     assert.equal(jobsOf(env.store, 's-legacy')[1].status, 'done');
-    assert.equal(memoriesOf(env.store, 'episode').length, 1);
+    assert.equal(memoriesOf(env.store, 'summary').length, 1);
     // 再建一个 wiring 不重复补建（幂等）
     const jobsBefore = jobsOf(env.store, 's-legacy').length;
     const wiring2 = createWiring(makeCtx(), { store: env.store, config: env.config, llm, intervalMs: 0, now: () => new Date(T0MS) });
@@ -702,7 +702,7 @@ test('dispose：中止在飞 pump/LLM 并等待收尾；关闭后不写 store、
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].status, 'running', '关闭后不再 settle（留给下次启动按租约恢复）');
     assert.equal(memoriesOf(env.store, 'lesson').length, 0);
-    assert.equal(memoriesOf(env.store, 'episode').length, 0);
+    assert.equal(memoriesOf(env.store, 'summary').length, 0);
     // 重复 dispose 安全：不抛、不再触发收尾
     const d2 = wiring.dispose();
     assert.doesNotThrow(() => wiring.dispose());
@@ -737,7 +737,7 @@ test('dispose 宽限：LLM 永不结束且不响应 abort 时 dispose 按时返�
   assert.equal(jobsOf(env.store).length, 1);
   assert.equal(jobsOf(env.store)[0].status, 'running');
   assert.equal(memoriesOf(env.store, 'lesson').length, 0);
-  assert.equal(memoriesOf(env.store, 'episode').length, 0);
+  assert.equal(memoriesOf(env.store, 'summary').length, 0);
   assert.equal(rawOf(env.store).length, 10, 'dispose 前已入 raw 的原话保持原样');
 });
 
@@ -765,6 +765,6 @@ test('dispose 经由真实 createLlmClient(DSH) 路径：abort 传播到 prepare
     assert.ok(Date.now() - t0 < 1000, '真实 DSH 路由下 abort 应让在飞 pump 快速收尾');
     assert.equal(jobsOf(env.store)[0].status, 'running');
     assert.equal(memoriesOf(env.store, 'lesson').length, 0);
-    assert.equal(memoriesOf(env.store, 'episode').length, 0);
+    assert.equal(memoriesOf(env.store, 'summary').length, 0);
   } finally { wiring.dispose(); }
 });

@@ -429,3 +429,23 @@ test('createLlmClient 透传 hardGraceMs：DSH 路由下悬挂流在 limit+grace
   assert.equal(err.code, 'TIMEOUT');
   assert.ok(Date.now() - t0 < 2000);
 });
+
+test('E1：parseExtraction 把 kind=episode 的 ops 映射为 summary，过短条目仍按 bad_kind 丢弃', () => {
+  const ok = parseExtraction(JSON.stringify({
+    ops: [{ op: 'add', kind: 'episode', content: '本轮完成编辑对话框 D1–D4 改造并推送，测试 398 全绿，编辑对话框真机截图留待补拍', reason: '本阶段进展摘要' }],
+    episode: { summary: '完成 D1–D4 并推送 c7b4835。', decisions: ['D1–D4 通过'], open_loops: ['补拍编辑对话框截图'] },
+  }));
+  assert.equal(ok.ops.length, 1);
+  assert.equal(ok.ops[0].kind, 'summary');
+  assert.equal(ok.ops[0].reason, '本阶段进展摘要');
+  assert.equal(ok.stats.remappedKind, 1);
+  assert.equal(ok.stats.droppedOps, 0);
+
+  const short = parseExtraction(JSON.stringify({
+    ops: [{ op: 'add', kind: 'episode', content: '太短', reason: 'r' }],
+    episode: { summary: 'x', decisions: [], open_loops: [] },
+  }));
+  assert.equal(short.ops.length, 0);
+  assert.equal(short.stats.droppedReasons.bad_kind, 1);
+  assert.equal(short.stats.remappedKind, 0);
+});

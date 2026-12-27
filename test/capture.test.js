@@ -140,7 +140,7 @@ test('capture：20 条消息超过 maxInputChars → 按 msg_index 连续切分�
   }
   const after = jobsOf(store, 'long');
   assert.equal(after.every((j) => j.status === 'done' && j.episode_memory_id !== null), true);
-  assert.equal(memoriesOf(store, 'episode').length, 10);
+  assert.equal(memoriesOf(store, 'summary').length, 10);
   assert.deepEqual(cap.watermarks('long'), { lastCaptured: 19, lastAnalysed: 19 });
   // 追加新消息不会与已有范围重叠，从 20 开始
   const extra = Array.from({ length: 10 }, (_, i) => say(cap, 'long', 'user', `new${i}`, 20 + i, T0MS + 100000 + i).plan);
@@ -307,9 +307,9 @@ test('runner 全链路（fake LLM）：10 条用户消息 → 1 job → 1 episod
   assert.equal(res.episode.created, true);
   assert.equal(job.episode_memory_id, res.episode.id);
   const episode = store.getMemoryRow(res.episode.id);
-  assert.equal(episode.kind, 'episode'); assert.equal(episode.origin, 'llm'); assert.equal(episode.review, 'auto'); assert.equal(episode.job_id, jobId); assert.equal(episode.source_session, 's1'); assert.equal(episode.content, reply.episode.summary);
+  assert.equal(episode.kind, 'summary'); assert.equal(episode.origin, 'llm'); assert.equal(episode.review, 'auto'); assert.equal(episode.job_id, jobId); assert.equal(episode.source_session, 's1'); assert.equal(episode.content, reply.episode.summary);
   assert.deepEqual(JSON.parse(episode.data), reply.episode);
-  assert.equal(memoriesOf(store, 'episode').length, 1);
+  assert.equal(memoriesOf(store, 'summary').length, 1);
   // add：新 rule 入库 origin=llm/auto；lore 入库但 pending（需用户确认）
   const rules = memoriesOf(store, 'rule').filter((m) => m.origin === 'llm');
   assert.equal(rules.length, 1);
@@ -328,7 +328,7 @@ test('runner 全链路（fake LLM）：10 条用户消息 → 1 job → 1 episod
   assert.equal(memoriesOf(store, 'profile').length, 1);
   // 再次 processNext：空闲；不重复 episode
   assert.equal((await runner.processNext(P(2))).idle, true);
-  assert.equal(memoriesOf(store, 'episode').length, 1);
+  assert.equal(memoriesOf(store, 'summary').length, 1);
   // 任务已完成，记录数：fact 1 + lore 1 + fact(被归档) 1 + profile 1 + episode 1 = 5
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM memories').get().n, 5);
   // 已完成的 job 行被重复投递：租约围栏直接拒绝，不重复写 ops / episode
@@ -337,7 +337,7 @@ test('runner 全链路（fake LLM）：10 条用户消息 → 1 job → 1 episod
   assert.equal(rerun.status, 'not_running');
   assert.equal(rerun.error.code, 'CLAIM_LOST');
   assert.equal(rerun.episode, null);
-  assert.equal(memoriesOf(store, 'episode').length, 1);
+  assert.equal(memoriesOf(store, 'summary').length, 1);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM memories').get().n, 5);
   // 崩溃恢复路径：租约过期后被重新认领的同一 job 重跑 → 只更新同一条 episode（version+1），不新增
   store.db.prepare("UPDATE jobs SET status='running', claimed_by='w1', claimed_at=?, updated_at=? WHERE id=?").run(P(2), P(2), jobId);
@@ -345,7 +345,7 @@ test('runner 全链路（fake LLM）：10 条用户消息 → 1 job → 1 episod
   assert.equal(redelivered.ok, true); assert.equal(redelivered.status, 'done');
   assert.equal(redelivered.episode.created, false);
   assert.equal(redelivered.episode.id, res.episode.id);
-  const eps = memoriesOf(store, 'episode');
+  const eps = memoriesOf(store, 'summary');
   assert.equal(eps.length, 1); assert.equal(eps[0].version, 2);
   const jobAfter = store.db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId);
   assert.equal(jobAfter.status, 'done'); assert.equal(jobAfter.episode_memory_id, res.episode.id);
@@ -364,7 +364,7 @@ test('runner：坏 JSON → job failed（BAD_JSON，attempts=1，退避 1 分钟
   let job = store.db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId);
   assert.equal(job.status, 'failed'); assert.equal(job.attempts, 1); assert.equal(job.next_run_at, P(1)); assert.equal(job.claimed_by, null); assert.equal(job.claimed_at, null); assert.equal(job.episode_memory_id, null);
   assert.match(job.last_error, /^BAD_JSON: /u);
-  assert.equal(memoriesOf(store, 'episode').length, 0);
+  assert.equal(memoriesOf(store, 'summary').length, 0);
   // 未到期不认领
   assert.equal((await runner.processNext(P(0.5))).idle, true);
   assert.equal(calls, 1);
@@ -391,7 +391,7 @@ test('runner：坏 JSON → job failed（BAD_JSON，attempts=1，退避 1 分钟
   assert.equal(job.status, 'dropped'); assert.equal(job.attempts, 5); assert.equal(job.episode_memory_id, null);
   assert.match(job.last_error, /^BAD_JSON: /u);
   assert.equal(calls, 5);
-  assert.equal(memoriesOf(store, 'episode').length, 0);
+  assert.equal(memoriesOf(store, 'summary').length, 0);
   // dropped 不再被认领；也不被 recoverJobs 复活（无 done 任务；即便有 done 任务，dropped 范围也算已覆盖）
   assert.equal((await runner.processNext(P(1000))).idle, true);
   assert.equal(store.recoverJobs({ now: P(1000) }).created, 0);
@@ -427,7 +427,7 @@ test('runner：fake 模型抛错（超时/网络）→ 同样走 failed 退避�
   const rs = await runnerB.processNext(T0);
   assert.equal(rs.ok, false); assert.equal(rs.status, 'failed'); assert.equal(rs.error.code, 'EPISODE_SENSITIVE');
   assert.equal(rs.episode, null);
-  assert.equal(memoriesOf(b.store, 'episode').length, 0);
+  assert.equal(memoriesOf(b.store, 'summary').length, 0);
   const jobS = b.store.db.prepare('SELECT * FROM jobs WHERE id = ?').get(rs.jobId);
   assert.equal(jobS.status, 'failed'); assert.equal(jobS.attempts, 1); assert.equal(jobS.next_run_at, P(1)); assert.match(jobS.last_error, /^EPISODE_SENSITIVE: /u);
   // 第 2 次（到期）再失败 → attempts 2、退避 5 分钟
@@ -447,7 +447,7 @@ test('runner：fake 模型抛错（超时/网络）→ 同样走 failed 退避�
   const jobI = c.store.db.prepare('SELECT * FROM jobs WHERE id = ?').get(ri.jobId);
   assert.equal(jobI.status, 'done'); assert.equal(jobI.episode_memory_id, ri.episode.id);
   assert.equal(c.store.getMemoryRow(ri.episode.id).review, 'pending');
-  assert.equal(memoriesOf(c.store, 'episode').length, 1);
+  assert.equal(memoriesOf(c.store, 'summary').length, 1);
   // 候选列表为空（默认，custom fake 且 sendHistory=false）时，模型仍给出 update → 解析层丢弃计数，不落库
   const d = makeEnv({ capture: { turnsPerJob: 10 } });
   const capD = createCapture({ store: d.store, config: d.config });
@@ -499,7 +499,7 @@ test('runner：未配置不认领；两 worker 并发只有一个认领成功；
   assert.equal(processed.length, 1);
   assert.equal(processed[0].ok, true); assert.equal(processed[0].status, 'done');
   assert.equal([xa, xb].filter((x) => x.idle === true).length, 1);
-  assert.equal(memoriesOf(store, 'episode').length, 1);
+  assert.equal(memoriesOf(store, 'summary').length, 1);
   job = store.db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId);
   assert.equal(job.status, 'done');
   // 租约接管：新 job 被 'dead' worker 认领后一直 running；过期前不可被抢，过期后可被接管
@@ -537,7 +537,7 @@ test('runner：未配置不认领；两 worker 并发只有一个认领成功；
   store.db.prepare("UPDATE raw_messages SET deleted = 1 WHERE session_id = 's4'").run();
   const r4 = await okRunner.processNext(P(1));
   assert.equal(r4.jobId, job4); assert.equal(r4.status, 'done'); assert.equal(r4.skipped, 'empty'); assert.equal(r4.episode, null);
-  assert.equal(memoriesOf(store, 'episode').length, 3); // s、s2、s3(job3 drain 后 done) 各一条；空范围与失败的没有
+  assert.equal(memoriesOf(store, 'summary').length, 3); // s、s2、s3(job3 drain 后 done) 各一条；空范围与失败的没有
   // applyExtraction 直调：非法 id 不抛、counts 结构稳定
   const direct = applyExtraction(store, { ops: [{ op: 'update', id: 999999, content: 'x' }] }, { allowedIds: [], sessionId: 's' });
   assert.deepEqual(direct.counts.update, { ok: 0, pending: 0, rejected: 1 });
