@@ -17,16 +17,16 @@ function columnsOf(db) {
   return db.prepare('PRAGMA table_info(raw_messages)').all().map((c) => c.name);
 }
 
-test('SCHEMA_VERSION=4 且迁移数组含 v1…v4', () => {
-  assert.equal(SCHEMA_VERSION, 4);
-  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3, 4]);
+test('SCHEMA_VERSION=5 且迁移数组含 v1…v5', () => {
+  assert.equal(SCHEMA_VERSION, 5);
+  assert.deepEqual(migrations.map((m) => m.version), [1, 2, 3, 4, 5]);
   for (const m of migrations) assert.equal(typeof m.sql, 'string');
 });
 
-test('新库：顺序执行 v1→v4，user_version=4，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
+test('新库：顺序执行 v1→v5，user_version=5，raw_messages 含 scope 列（DEFAULT global）与 mode 列（DEFAULT work）', () => {
   const db = openDatabase();
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
     const cols = db.prepare('PRAGMA table_info(raw_messages)').all();
     const scopeCol = cols.find((c) => c.name === 'scope');
     assert.ok(scopeCol, 'raw_messages 必须有 scope 列');
@@ -50,7 +50,7 @@ test('新库：顺序执行 v1→v4，user_version=4，raw_messages 含 scope �
   }
 });
 
-test('旧 v1 库升级到 v4：旧行 scope 回填为 global、mode 回填为 work，可被默认 scope 检索/读取，项目 scope 不可见', () => {
+test('旧 v1 库升级到 v5：旧行 scope 回填为 global、mode 回填为 work，可被默认 scope 检索/读取，项目 scope 不可见', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-db-'));
   const path = join(dir, 'old-v1.db');
   try {
@@ -73,7 +73,7 @@ test('旧 v1 库升级到 v4：旧行 scope 回填为 global、mode 回填为 wo
     // 用当前代码打开 → 自动迁移 v1→v2
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
       assert.ok(columnsOf(db).includes('scope'));
       assert.ok(columnsOf(db).includes('mode'));
       const rows = db.prepare('SELECT id, text, scope, mode FROM raw_messages').all();
@@ -108,7 +108,7 @@ test('旧 v1 库升级到 v4：旧行 scope 回填为 global、mode 回填为 wo
     // 再次打开：版本已是 4，迁移幂等（不重复 ALTER）
     const reopened = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 4);
+      assert.equal(Number(reopened.prepare('PRAGMA user_version').get().user_version), 5);
       assert.equal(reopened.prepare('SELECT count(*) AS n FROM raw_messages').get().n, 2);
     } finally {
       reopened.close();
@@ -134,7 +134,7 @@ test('高于当前版本的数据库拒绝打开（不降级、不破坏）', ()
   }
 });
 
-test('v4：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个新键、仍拒绝未知键', () => {
+test('v5：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个新键、仍拒绝未知键', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-db4-'));
   const path = join(dir, 'old-v3.db');
   try {
@@ -152,7 +152,7 @@ test('v4：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个�
 
     const db = openDatabase({ path, clock: () => new Date(NOW) });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 4);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 5);
       assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 1, '换表后旧行不丢');
       assert.equal(db.prepare("SELECT kind FROM memories WHERE content LIKE '%油菜花%'").get().kind, 'fact');
       // FTS 在换表后仍能命中迁移过来的行
@@ -171,6 +171,41 @@ test('v4：v3 旧库升级后数据与 FTS 保留，kind 的 CHECK 接受四个�
     } finally {
       db.close();
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v5 迁移：v4 旧库的 memory_history 换成带 approve 的 CHECK，历史行保留且新增 op=approve 可写、未知 op 仍拒绝', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-soul-v5-'));
+  const file = join(dir, 'soul.db');
+  try {
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE memory_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      memory_id INTEGER NOT NULL,
+      op TEXT NOT NULL CHECK (op IN ('add','update','archive','restore','restore_version','retype')),
+      snapshot TEXT NOT NULL,
+      changed_by TEXT NOT NULL CHECK (changed_by IN ('llm','tool','user','import','system')),
+      changed_at TEXT NOT NULL
+    );`);
+    old.exec("INSERT INTO memory_history (memory_id, op, snapshot, changed_by, changed_at) VALUES (7, 'add', '{}', 'llm', '2026-12-01T00:00:00.000Z'), (7, 'archive', '{}', 'user', '2026-12-02T00:00:00.000Z')");
+    old.exec('PRAGMA user_version = 4');
+    old.close();
+
+    const db = openDatabase({ path: file });
+    try {
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), SCHEMA_VERSION);
+      const kept = db.prepare('SELECT op FROM memory_history WHERE memory_id = 7 ORDER BY id').all().map((r) => r.op);
+      assert.deepEqual(kept, ['add', 'archive']);
+      assert.equal(Number(db.prepare('SELECT id FROM memory_history ORDER BY id DESC LIMIT 1').get().id), 2, 'AUTOINCREMENT 序号延续');
+      db.prepare('INSERT INTO memory_history (memory_id, op, snapshot, changed_by, changed_at) VALUES (7, ?, ?, ?, ?)')
+        .run('approve', JSON.stringify({ note: 'R1 迁移，负责人批准 2026-12-27' }), 'user', NOW);
+      assert.equal(Number(db.prepare("SELECT count(*) AS n FROM memory_history WHERE op = 'approve'").get().n), 1);
+      assert.throws(() => db.prepare('INSERT INTO memory_history (memory_id, op, snapshot, changed_by, changed_at) VALUES (7, ?, ?, ?, ?)')
+        .run('bogus', '{}', 'user', NOW), /CHECK constraint failed/);
+      assert.ok(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'index' AND name = 'idx_history_memory'").get(), '重建索引');
+    } finally { db.close(); }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
