@@ -1384,3 +1384,28 @@ test('G1/G6：快照带宿主工作区项目列表与提炼排期；extractNow �
   assert.deepEqual(calls, ['extractNow']);
   db.close();
 });
+
+test('I3：snapshot.usage 汇总今日字符用量与待处理任务数、上次提炼结果', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  let calls = 0;
+  const captureUsage = () => {
+    calls += 1;
+    return { todayChars: 12345, pending: 3, lastOk: 7, lastFail: 1, lastSplit: 2 };
+  };
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS, captureUsage });
+  const snap = api.snapshot({ tab: 'profile' });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.usage.todayChars, 12345);
+  assert.equal(snap.usage.pending, 3);
+  assert.equal(snap.usage.lastOk, 7);
+  assert.equal(snap.usage.lastFail, 1);
+  assert.equal(snap.usage.lastSplit, 2);
+  assert.equal(calls >= 1, true, '用量由 wiring 侧提供，不在 admin 内查库');
+  // 没有 captureUsage（store 侧降级）→ usage 为 null，快照照常返回
+  const bare = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const snap2 = bare.snapshot({ tab: 'profile' });
+  assert.equal(snap2.ok, true);
+  assert.equal(snap2.usage.todayChars, null);
+  assert.equal(snap2.usage.pending, null);
+});
