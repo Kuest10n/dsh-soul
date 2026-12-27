@@ -2618,3 +2618,25 @@ test('G4/G5：不暴露内部键名、无附加数据输入框；选全局时项
   assert.ok(findAll(projDlg, (n) => n.type === 'select' && n.props['aria-label'] === tr('form.scope')).length === 1, 'G5 项目范围才出现下拉');
   assert.ok(findAll(projDlg, (n) => n.type === 'input' && n.props['aria-label'] === tr('form.scopeManual')).length === 1, 'G2 项目范围同时给出在手填入口');
 });
+
+test('I3：快照 usage 归一化（缺字段即 null），文案键齐全', () => {
+  const { DS } = loadBundle();
+  const full = DS.util.normalizeSnapshot(rawSnapshot({ usage: { todayChars: 23456, pending: 7, lastOk: 12, lastFail: 3, lastSplit: 1 } }));
+  // normalizeSnapshot 在浏览器 context 里建对象（原型不同），逐字段比
+  assert.equal(full.usage.todayChars, 23456);
+  assert.equal(full.usage.pending, 7);
+  assert.equal(full.usage.lastOk, 12);
+  assert.equal(full.usage.lastFail, 3);
+  assert.equal(full.usage.lastSplit, 1);
+  // 服务端降级（全空）与老服务端（无 usage）都不该炸
+  const empties = DS.util.normalizeSnapshot(rawSnapshot({ usage: { todayChars: null, pending: null, lastOk: null, lastFail: null, lastSplit: null } }));
+  assert.equal(empties.usage.todayChars, null);
+  const legacy = DS.util.normalizeSnapshot(rawSnapshot({}));
+  assert.equal(legacy.usage.todayChars, null);
+  assert.equal(legacy.usage.lastOk, null);
+  const tr = DS.i18n.makeTranslator('zh');
+  for (const k of ['diag.lastBatch', 'diag.lastBatchValue', 'diag.todayChars', 'diag.todayCharsValue']) {
+    assert.equal(typeof tr(k), 'string');
+    assert.notEqual(tr(k), k, '缺少文案 ' + k);
+  }
+});
