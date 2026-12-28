@@ -99,8 +99,7 @@ test('active-sessions: 刷新期间通过 session/event 观察到的会话并入
   tracker.dispose();
 });
 
-test('active-sessions: 刷新失败时保留已有快照；dispose 摘监听、清快照并忽略在飞结果', async () => {
-  let fail = false;
+test('active-sessions: 刷新失败时保留已有快照；dispose 摘监听、清快照并忽略在飞结果', async () => {  let fail = false;
   const { ctx, handlers } = fakeCtx({
     listSessions: async () => {
       if (fail) throw new Error('temporary failure');
@@ -123,4 +122,26 @@ test('active-sessions: 刷新失败时保留已有快照；dispose 摘监听、�
   d.resolve([{ header: { id: 's2' } }]);
   await d.promise;
   assert.equal(second.activeSessionIds(), null);
+});
+
+// M4：标题在内存快照里（不落库），随刷新更新，过期返回 null。
+test('active-sessions: sessionTitles 从宿主会话列表取标题与时间（不落库），过期返回 null', async () => {
+  let now = 1_000_000;
+  const list = [
+    { header: { id: 's1', title: '整理会议纪要', updatedAt: '2026-12-28T10:00:00.000Z' } },
+    { header: { id: 's2' } },
+    { id: 's3', title: '顶层标题' },
+  ];
+  const { ctx } = fakeCtx({ listSessions: async () => list });
+  const tracker = createActiveSessionTracker(ctx, { timer: false, maxAgeMs: 100, now: () => now });
+  await tracker.refresh();
+  const m = tracker.sessionTitles();
+  assert.equal(m.get('s1').title, '整理会议纪要');
+  assert.equal(m.get('s1').updatedAt, '2026-12-28T10:00:00.000Z');
+  assert.equal(m.has('s2'), false, '既无标题也无时间的不进表');
+  assert.equal(m.get('s3').title, '顶层标题');
+  now += 101;
+  assert.equal(tracker.sessionTitles(), null, '过期后返回 null');
+  tracker.dispose();
+  assert.equal(tracker.sessionTitles(), null);
 });

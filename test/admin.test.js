@@ -1484,6 +1484,25 @@ test('M3：extract.status 带 recent 与 inflight（租约内算在跑，超 10 
   assert.deepEqual(st.inflight, { active: 1, stuck: 1 });
 });
 
+// —— M4：会话列表显示宿主标题（不落库），取不到标题留 null ——
+test('M4：snapshot.sessions 带宿主标题与时间（不落库）；无标题留 null', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const insRaw = db.prepare(`INSERT INTO raw_messages (session_id, msg_index, role, text, deleted, created_at, updated_at)
+    VALUES (?, 0, 'user', 'hi', 0, ?, ?)`);
+  insRaw.run('s1', NOW, NOW);
+  insRaw.run('s2', NOW, NOW);
+  const titles = new Map([['s1', { title: '整理会议纪要', updatedAt: '2026-12-28T10:00:00.000Z' }]]);
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS, sessionTitles: () => titles });
+  const snap = api.snapshot({ tab: 'pending' });
+  const s1 = snap.sessions.find((s) => s.sessionId === 's1');
+  const s2 = snap.sessions.find((s) => s.sessionId === 's2');
+  assert.equal(s1.title, '整理会议纪要');
+  assert.equal(s1.updatedAt, '2026-12-28T10:00:00.000Z');
+  assert.equal(s2.title, null, '取不到标题时留 null，由前端回退短 ID');
+  assert.equal(s2.updatedAt, null);
+});
+
 // —— L2：模型列表来源、成对写入、线路测试透传 ——
 test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
   const db = openDatabase({ path: ':memory:' });

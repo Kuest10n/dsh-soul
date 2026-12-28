@@ -125,6 +125,8 @@ export function apply(ctx, config = {}) {
             llm: wiring?.llm ?? null,
             // sessionQuery.listSessions() 是异步的：这里只暴露同步快照；未就绪/过期时返回 null 交由管理端安全拒绝。
             activeSessionIds: sessionTracker ? () => sessionTracker.activeSessionIds() : undefined,
+            // M4：会话标题只在内存快照里（不落库），管理页渲染会话列表时据此显示「标题 · 时间」。
+            sessionTitles: sessionTracker ? () => sessionTracker.sessionTitles() : undefined,
             // M6：管理页读取共存档位/检测结果（实时取，不缓存；缺省或异常时返回 null，由 UI 静默降级）。
             describeCoexist: () => {
               try {
