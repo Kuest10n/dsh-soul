@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 689, 'exact key count: … + L1/L2 extract-status and model-route keys');
+  assert.equal(zk.length, 692, 'exact key count: … + L1/L2 extract-status and model-route keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -2719,4 +2719,28 @@ test('L1 文案：未配置模型 / 未选中模型 / 捕获关闭 / 缺密钥 �
   const unknown = DS.util.extractStatus(tr, null);
   assert.equal(unknown.ready, null);
   assert.equal(unknown.text, tr('diag.extractUnknown'));
+});
+
+// —— M3：状态行纳入最近调用结果；在跑只算 10 分钟内，超时单列疑似卡住 ——
+test('M3 文案：连续失败/最近截断→线路异常；在跑只算 10 分钟内，超时单列疑似卡住', () => {
+  const win = loadHelpers();
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+
+  const allFailed = DS.util.extractStatus(tr, { status: { ready: true, recent: [{ status: 'failed', error: 'TRUNCATED' }, { status: 'failed', error: 'X' }, { status: 'failed', error: 'Y' }], inflight: { active: 0, stuck: 0 } } });
+  assert.equal(allFailed.ready, false);
+  assert.ok(allFailed.text.includes(tr('diag.extractAnomaly')), allFailed.text);
+
+  const trunc = DS.util.extractStatus(tr, { status: { ready: true, recent: [{ status: 'failed', error: 'DSH 内部模型输出达到 max_tokens 上限' }, { status: 'failed', error: 'x' }], inflight: { active: 0, stuck: 0 } } });
+  assert.equal(trunc.ready, false);
+  assert.ok(trunc.text.includes(tr('diag.extractReason.truncated')), trunc.text);
+
+  const normal = DS.util.extractStatus(tr, { status: { ready: true, recent: [{ status: 'done', error: null }], inflight: { active: 2, stuck: 1 } } });
+  assert.equal(normal.ready, true);
+  assert.ok(normal.text.includes(tr('diag.extractClaimed', { n: 2 })), normal.text);
+  assert.ok(normal.text.includes(tr('diag.extractStuck', { n: 1 })), normal.text);
+
+  // 老服务端只有 claimed：仍按在跑展示
+  const legacy = DS.util.extractStatus(tr, { status: { ready: true, claimed: 3 } });
+  assert.ok(legacy.text.includes(tr('diag.extractClaimed', { n: 3 })), legacy.text);
 });
