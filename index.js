@@ -179,14 +179,14 @@ export function apply(ctx, config = {}) {
             },
             // L2：模型列表与线路测试。
             modelCatalog: () => {
-              const svc = getService(ctx, 'modelController');
+              const svc = serviceOf(ctx, 'modelController');
               if (!svc || typeof svc.catalog !== 'function') return Promise.resolve(null);
               return svc.catalog();
             },
             probeLlm: () => (wiring && typeof wiring.probeLlm === 'function' ? wiring.probeLlm() : Promise.resolve({ ok: false, code: 'unavailable', message: '提炼未接线' })),
             // L2：把选择写回 profile 的插件配置（llm.provider / llm.model）。
             setLlmModel: async (provider, model) => {
-              const editor = getService(ctx, 'configEditor');
+              const editor = serviceOf(ctx, 'configEditor');
               if (!editor || typeof editor.edit !== 'function') return { ok: false, error: 'unavailable', message: '宿主未提供 configEditor' };
               const list = typeof editor.entries === 'function' ? editor.entries() : [];
               const entry = list.find((e) => String(e?.name ?? '') === 'dsh-soul' || String(e?.name ?? '').endsWith('/dsh-soul'))

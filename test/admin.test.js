@@ -1503,3 +1503,54 @@ test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
   assert.equal(probe.probe.model, 'M1');
   assert.equal(probed, 1);
 });
+
+// —— M1：modelOptions 动作单元测试（形状归一 + 缺省/异常兜底）——
+test('M1：modelOptions 归一 groups/default/failures，缺省与异常都有结构化结果', async () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+
+  // 正常目录：缺失的 name/id、非数组 models、failure 字段都要被归一为字符串/数组。
+  const api = createAdminApi({
+    store, config: Config, now: () => NOW_MS,
+    modelCatalog: async () => ({
+      default: { provider: 'a2a', model: 'm1' },
+      groups: [
+        { id: 'a2a', name: 'A2A', models: [{ id: 'm1', name: 'M1' }, { id: 'm2' }] },
+        { id: 'openai', models: 'not-an-array' },
+      ],
+      failures: [{ id: 'bad', message: 'boom' }],
+    }),
+  });
+  const r = await api.modelOptions();
+  assert.equal(r.ok, true);
+  assert.ok(String(r.source).includes('catalog'));
+  assert.deepEqual(r.default, { provider: 'a2a', model: 'm1' });
+  assert.equal(r.groups.length, 2);
+  assert.equal(r.groups[0].provider, 'a2a');
+  assert.equal(r.groups[0].name, 'A2A');
+  assert.equal(r.groups[0].models[1].name, 'm2', '缺 name 回退 id');
+  assert.deepEqual(r.groups[1].models, [], '非数组 models 归一为空数组');
+  assert.equal(r.groups[1].name, 'openai', '缺 name 回退 id');
+  assert.deepEqual(r.failures, [{ id: 'bad', name: '', message: 'boom' }]);
+
+  // 目录返回空对象：groups/failures 为 []，default 为 null，不抛。
+  const emptyApi = createAdminApi({ store, config: Config, now: () => NOW_MS, modelCatalog: async () => ({}) });
+  const e = await emptyApi.modelOptions();
+  assert.equal(e.ok, true);
+  assert.deepEqual(e.groups, []);
+  assert.equal(e.default, null);
+  assert.deepEqual(e.failures, []);
+
+  // 宿主未提供 modelController：不可用，结构化说明原因。
+  const noSvc = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const n = await noSvc.modelOptions();
+  assert.equal(n.ok, false);
+  assert.equal(n.error, 'unavailable');
+
+  // catalog() 抛错：转成 internal，message 透出，不外抛。
+  const boomApi = createAdminApi({ store, config: Config, now: () => NOW_MS, modelCatalog: async () => { throw new Error('catalog down'); } });
+  const b = await boomApi.modelOptions();
+  assert.equal(b.ok, false);
+  assert.equal(b.error, 'internal');
+  assert.match(String(b.message), /catalog down/);
+});
