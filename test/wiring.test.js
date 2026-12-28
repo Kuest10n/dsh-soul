@@ -6,6 +6,7 @@ import { Config } from '../lib/config.js';
 import { normalizeScope } from '../lib/scope.js';
 import { createSoulStore } from '../lib/store/index.js';
 import { createWiring, extractEventMessage, textOfContent } from '../lib/wiring.js';
+import { LLMError } from '../lib/llm.js';
 
 const T0 = '2026-06-01T00:00:00.000Z';
 const T0MS = Date.parse(T0);
@@ -869,4 +870,70 @@ test('H1：错过排期（关机跨过 04:00）后启动只补跑一个批次，
       assert.ok(meta && typeof meta.value === 'string', 'H1 上次提炼时间持久化在 meta 表');
     } finally { day2.dispose(); }
   } finally { day1.dispose(); }
+});
+
+// —— M2：线路测试按真实提炼复现（同提示词结构 + 同输出上限），结果三态 ——
+test('M2：probeLlm 与正式提炼同构——真实抽取提示词 + 输出上限 4000（不再 8 token），返回 usable/模型/耗时', async () => {
+  const env = makeEnv();
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0 });
+  try {
+    const r = await wiring.probeLlm();
+    assert.equal(r.ok, true);
+    assert.equal(r.state, 'usable');
+    assert.equal(r.model, 'fake-model');
+    assert.ok(Number.isFinite(r.ms) && r.ms >= 0, '必须带耗时 ms');
+    assert.equal(llm.calls.length, 1);
+    const call = llm.calls[0];
+    assert.equal(call.maxTokens, 4000, '输出上限必须与正式提炼一致');
+    assert.notEqual(call.maxTokens, 8);
+    assert.equal(call.json, true);
+    assert.ok(call.system.includes('记忆管理员'), '用真实抽取 system，而非「只回复 OK」连接测试');
+    assert.ok(call.user.includes('<conversation>'), '用真实 <conversation> 提示词结构');
+    assert.ok(call.user.includes('我习惯把回答先给结论'), '发送两句话的迷你会话');
+    assert.ok(call.user.includes('以后请用中文回复我'));
+  } finally { wiring.dispose(); }
+});
+
+test('M2：probeLlm 输出被截断 → state=truncated，提示换模型/提高上限（不误报线路不可用）', async () => {
+  const env = makeEnv();
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm({ error: new LLMError('TRUNCATED', 'DSH 内部模型输出达到 max_tokens 上限', { retryable: false }) });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0 });
+  try {
+    const r = await wiring.probeLlm();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'truncated');
+    assert.equal(r.code, 'TRUNCATED');
+    assert.match(r.message, /不适合提炼|提高上限/u);
+    assert.equal(llm.calls[0].maxTokens, 4000);
+  } finally { wiring.dispose(); }
+});
+
+test('M2：probeLlm 模型报错 → state=unavailable，人话原因透传', async () => {
+  const env = makeEnv();
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const llm = fakeLlm({ error: new LLMError('PROVIDER_ERROR', 'llm-pi-ai: no credential for provider route "a2a"', { retryable: false }) });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm, intervalMs: 0 });
+  try {
+    const r = await wiring.probeLlm();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'unavailable');
+    assert.equal(r.code, 'PROVIDER_ERROR');
+    assert.match(r.message, /no credential/u);
+  } finally { wiring.dispose(); }
+});
+
+test('M2：probeLlm 未配置线路 → state=unavailable/code=not_configured，不发请求', async () => {
+  const env = makeEnv();
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const wiring = createWiring(ctx, { store: env.store, config: makeConfig({ llm: { provider: 'none' } }), intervalMs: 0 });
+  try {
+    const r = await wiring.probeLlm();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'unavailable');
+    assert.equal(r.code, 'not_configured');
+    assert.ok(String(r.message).length > 0);
+  } finally { wiring.dispose(); }
 });
