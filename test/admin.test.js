@@ -1461,6 +1461,29 @@ test('L1：snapshot 带 extract.status 与 extract.llm', () => {
   assert.ok(r.extract.llm && typeof r.extract.llm === 'object', 'llm 线路描述随快照下发');
 });
 
+// —— M3：状态行纳入最近调用结果；在跑只算 10 分钟内，超时单列疑似卡住 ——
+test('M3：extract.status 带 recent 与 inflight（租约内算在跑，超 10 分钟算疑似卡住）', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const base = NOW_MS;
+  const iso = (ms) => new Date(ms).toISOString();
+  const ins = db.prepare(`INSERT INTO jobs (session_id, from_msg_index, to_msg_index, status, attempts, next_run_at, created_at, updated_at, claimed_at, claimed_by, last_error)
+    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`);
+  // 两个 running：一个租约内（在跑），一个 20 分钟前认领（疑似卡住）
+  ins.run('s1', 0, 1, 'running', iso(base), iso(base), iso(base), iso(base - 60 * 1000), 'w1', null);
+  ins.run('s1', 2, 3, 'running', iso(base), iso(base), iso(base), iso(base - 20 * 60 * 1000), 'w1', null);
+  // 最近 3 个任务全部 failed（id 最大，recent 取到它们）
+  ins.run('s1', 4, 5, 'failed', iso(base), iso(base), iso(base), null, null, 'TRUNCATED');
+  ins.run('s1', 6, 7, 'failed', iso(base), iso(base), iso(base), null, null, 'PROVIDER_ERROR: no credential');
+  ins.run('s1', 8, 9, 'failed', iso(base), iso(base), iso(base), null, null, 'TRUNCATED');
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS, extractState: () => ({ at: iso(base), ready: true, reason: null, claimed: 0, error: null }) });
+  const st = api.snapshot({ tab: 'pending' }).extract.status;
+  assert.equal(st.recent.length, 3);
+  assert.ok(st.recent.every((j) => j.status === 'failed'), '最近 3 个任务都是 failed');
+  assert.equal(st.recent[0].error, 'TRUNCATED', 'recent[0] 是最新任务（id 最大）');
+  assert.deepEqual(st.inflight, { active: 1, stuck: 1 });
+});
+
 // —— L2：模型列表来源、成对写入、线路测试透传 ——
 test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
   const db = openDatabase({ path: ':memory:' });
