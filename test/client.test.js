@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 692, 'exact key count: … + L1/L2 extract-status and model-route keys');
+  assert.equal(zk.length, 693, 'exact key count: … + L1/L2 extract-status and model-route keys');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -2743,4 +2743,28 @@ test('M3 文案：连续失败/最近截断→线路异常；在跑只算 10 分
   // 老服务端只有 claimed：仍按在跑展示
   const legacy = DS.util.extractStatus(tr, { status: { ready: true, claimed: 3 } });
   assert.ok(legacy.text.includes(tr('diag.extractClaimed', { n: 3 })), legacy.text);
+});
+
+// —— M4：会话列表显示标题 · 时间；取不到标题才回退「会话 …短ID」 ——
+test('M4：会话列表显示标题，取不到标题回退「会话 …短ID」，搜索按标题与时间匹配', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS);
+  s.scopes = ['global'];
+  s.modes = { projects: [], sessions: [] };
+  s.sessions = [
+    { sessionId: 'sess-a1b2c3d4', title: '整理会议纪要', updatedAt: '2026-12-28T10:00:00.000Z', messages: 2, deleted: 0, jobs: {} },
+    { sessionId: 'sess-9f8e7d6c', messages: 1, deleted: 0, jobs: {} },
+  ];
+  const tree = appObj.View(baseC(win, { snap: s }));
+  const names = findByClass(tree, 'ds-soul-modes__name').map((n) => String(textOf(n)));
+  assert.ok(names.includes('整理会议纪要'), '有标题就显示标题：' + names.join('|'));
+  assert.ok(names.includes(tr('mode.sessionFallback', { id: '\u20268e7d6c' })), '取不到标题回退「会话 …9f8e7d6c」：' + names.join('|'));
+  // 搜索按标题匹配
+  const filtered = appObj.View(baseC(win, { snap: s, sessionQuery: '会议' }));
+  const fnames = findByClass(filtered, 'ds-soul-modes__name').map((n) => String(textOf(n)));
+  assert.ok(fnames.includes('整理会议纪要'));
+  assert.equal(fnames.includes(tr('mode.sessionFallback', { id: '\u20268e7d6c' })), false, '不匹配的会话被过滤');
 });
