@@ -54,7 +54,7 @@ test('OpenAI 兼容适配器：请求形状、HTTP 状态/坏响应/截断/网�
   await adapter.complete({ user: 'only', json: false });
   assert.deepEqual(calls[1].body.messages, [{ role: 'user', content: 'only' }]);
   assert.equal(calls[1].body.response_format, undefined);
-  assert.equal(calls[1].body.max_tokens, 1500);
+  assert.equal(calls[1].body.max_tokens, 4000);
   // 兼容不支持 response_format：HTTP 400 → 去掉后重发一次
   const seen = [];
   const adapterFallback = createOpenAiAdapter({
@@ -116,7 +116,7 @@ test('createLlmClient：可重试错误重试一次；autop 路由 DSH 优先并
   assert.equal(none.configured, false); assert.equal(none.route.provider, 'none');
   assert.equal((await codeOf(none.complete({ user: 'u' }))).code, 'NOT_CONFIGURED');
   assert.equal(none.status().sendHistory, false);
-  assert.equal(none.status().maxOutputTokens, 1500);
+  assert.equal(none.status().maxOutputTokens, 4000);
   // auto：DSH 适配器可用 → 优先走 DSH，不碰 fetch
   let fetched = 0; let streamed = 0;
   const svc = { prepareCall: async () => ({ config: { provider: 'p', model: 'm' }, stream: async function* () { streamed += 1; yield { type: 'text-delta', text: 'dsh' }; yield { type: 'finish', reason: { kind: 'stop' } }; } }) };
@@ -176,9 +176,10 @@ test('prepareConversation / normalizeExisting / buildExtractionPrompts：码点�
     { role: 'assistant', msgIndex: 1, text: 'y'.repeat(10) },
     { role: 'user', msgIndex: 2, text: 'z'.repeat(20) },
   ];
-  // 默认配置：maxMessageChars=1500、maxInputChars=24000
+  // 默认配置：maxMessageChars=1500、maxInputChars=24000；提炼输出上限默认 4000（推理模型需含思考 token）
   assert.equal(Config.capture.maxMessageChars, 1500);
   assert.equal(Config.capture.maxInputChars, 24000);
+  assert.equal(Config.llm.maxOutputTokens, 4000);
   const conv = prepareConversation(msgs, { maxMessageChars: 8, maxInputChars: 22, lang: 'zh' });
   assert.equal(conv.lang, 'zh');
   // 未指定语言时按首条 user 文本探测：纯拉丁 → en，中文 → zh，无字母 → zh

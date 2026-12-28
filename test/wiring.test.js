@@ -277,7 +277,7 @@ test('10 条用户消息 → 自动 pump → 1 job done + lesson + episode 绑�
     // 提示词：真实抽取模板、json=true、maxTokens 来自配置
     assert.equal(llm.calls.length, 1);
     assert.equal(llm.calls[0].json, true);
-    assert.equal(llm.calls[0].maxTokens, 1500);
+    assert.equal(llm.calls[0].maxTokens, 4000);
     assert.ok(llm.calls[0].system.includes('记忆管理员'));
     assert.ok(llm.calls[0].system.includes('JSON'));
     assert.ok(llm.calls[0].user.includes('第0句：以后回答先给结论。'));
@@ -484,7 +484,7 @@ test('auto 路由：ctx.llm + agentDefaultModel 可用 → 走 DSH 内部流式�
     const { config, options } = dsh.calls[0];
     assert.equal(config.provider, 'deepseek');
     assert.equal(config.model, 'deepseek-chat');
-    assert.equal(config.maxTokens, 1500);
+    assert.equal(config.maxTokens, 4000);
     assert.ok(options.system.includes('记忆管理员'));
     assert.equal(options.messages.length, 1);
     assert.equal(options.messages[0].role, 'user');
