@@ -1666,3 +1666,22 @@ test('N3：机器会话不进选择会话列表，原话保留只在汇总里计
   assert.equal(rs.sessions[0].sessionId, 's-human');
   assert.equal(db.prepare("SELECT COUNT(*) AS c FROM raw_messages WHERE session_id = 's-machine' AND deleted = 0").get().c, 2, '只统计不删除');
 });
+
+// —— O2：待确认条目带来源标记——来源是机器会话的标 sourceMachine=true，前端据此显示「来自机器会话」 ——
+test('O2：待确认条目带来源标记（机器会话来源 → sourceMachine=true，人类会话/无来源 → false）', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  store.addRawMessage({ sessionId: 's-human', msgIndex: 0, role: 'user', text: '用户发言', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-machine', msgIndex: 0, role: 'assistant', text: '子代理输出', createdAt: NOW });
+  addOldMemory(store, { kind: 'fact', review: 'pending', content: '来自人类会话', source_session: 's-human' });
+  addOldMemory(store, { kind: 'fact', review: 'pending', content: '来自机器会话', source_session: 's-machine' });
+  addOldMemory(store, { kind: 'fact', review: 'pending', content: '没有来源' });
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const items = api.snapshot({ tab: 'pending' }).items;
+  const byContent = Object.fromEntries(items.map((it) => [it.content, it]));
+  assert.equal(items.length, 3);
+  assert.equal(byContent['来自人类会话'].sourceMachine, false);
+  assert.equal(byContent['来自机器会话'].sourceMachine, true);
+  assert.equal(byContent['没有来源'].sourceMachine, false);
+  assert.equal(byContent['来自人类会话'].source_session, 's-human', '来源会话 id 原样保留，前端按它取标题');
+});
