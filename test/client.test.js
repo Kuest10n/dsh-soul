@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 699, 'exact key count: … + N1 勾选框 + N4 空态/未选会话 + N3 机器会话说明 + O2 来源行');
+  assert.equal(zk.length, 700, 'exact key count: … + N1 勾选框 + N4 空态/未选会话 + N3 机器会话说明 + O2 来源行 + O3 角色警告');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -922,6 +922,28 @@ test('app: O2 待确认卡片显示来源——「来自：标题 · 时间」�
   // 无来源的卡片不显示来源行
   assert.equal((text.match(/来自：/g) || []).length, 2, '只有两条有来源的卡片显示「来自：」');
   assert.equal(findAll(tree, (n) => n.props && typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-wcard__source') !== -1).length, 3, '三条有来源的卡片各有一条来源行');
+});
+
+test('app: O3 诊断——原话角色分布异常（有原话但没有 user）时显示警告，正常时不显示', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const bad = snapOf(DS, { tab: 'rule', items: [], total: 0, rawRoles: { user: 0, assistant: 3, other: 0 } });
+  assert.equal(bad.rawRoles.user, 0);
+  assert.equal(bad.rawRoles.assistant, 3);
+  assert.equal(bad.rawRoles.other, 0);
+  const badText = textOf(findByClass(appObj.View(baseC(win, { tab: 'rule', snap: bad })), 'ds-soul-diag')[0]);
+  assert.ok(badText.includes(tr('diag.roleWarn', { total: 3 })), '全库没有 user 时诊断显示角色分布异常警告');
+  const good = snapOf(DS, { tab: 'rule', items: [], total: 0, rawRoles: { user: 2, assistant: 3, other: 0 } });
+  const goodText = textOf(findByClass(appObj.View(baseC(win, { tab: 'rule', snap: good })), 'ds-soul-diag')[0]);
+  assert.equal(goodText.includes(tr('diag.roleWarn', { total: 3 })), false, '有 user 发言时不显示警告');
+  // 旧服务端没有 rawRoles：不显示警告
+  const old = snapOf(DS, { tab: 'rule', items: [], total: 0 });
+  assert.equal(old.rawRoles, null);
+  assert.equal(textOf(findByClass(appObj.View(baseC(win, { tab: 'rule', snap: old })), 'ds-soul-diag')[0]).includes('角色分布异常'), false);
 });
 
 test('app: N1 待确认卡逐条勾选——勾选框切换、点空白切换、点按钮不切换、批量只作用已勾选', () => {
