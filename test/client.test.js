@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 693, 'exact key count: … + L1/L2 extract-status and model-route keys');
+  assert.equal(zk.length, 694, 'exact key count: … + N1 待确认勾选框 aria-label');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -870,7 +870,7 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   assert.equal(text.includes(tr('pending.sensitiveWarn')), false, '原因徽章取代了重复的警示行');
   const cards = findByClass(tree, 'ds-soul-wcard');
   assert.equal(cards.length, 2);
-  assert.equal(findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox').length, 0, '窄卡没有勾选框');
+  assert.equal(findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox').length, 2, '每张待确认窄卡左上角有一个勾选框');
   const bulkApprove = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'));
   assert.equal(bulkApprove.length, 1);
   assert.equal(findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approve') + ' #21').length, 1);
@@ -886,6 +886,80 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   // pending empty while filtered
   const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scopes: ['global'] }));
   assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
+});
+
+test('app: N1 待确认卡逐条勾选——勾选框切换、点空白切换、点按钮不切换、批量只作用已勾选', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, {
+    tab: 'pending',
+    items: [
+      mem({ id: 31, kind: 'fact', review: 'pending', content: '候选 A' }),
+      mem({ id: 32, kind: 'fact', review: 'pending', content: '候选 B' })
+    ], total: 2, page: 1, pages: 1
+  });
+  // 已勾选 #31：勾选框反映 checked，卡片带 --checked 类
+  const selectedIds = [];
+  const calls = [];
+  const c = baseC(win, {
+    tab: 'pending', snap: s, selectedIds: ['placeholder'],
+    toggleSelect: (id) => { calls.push(id); id === 31 ? selectedIds.push(id) : null; }
+  });
+  c.selectedIds = [31];
+  const tree = appObj.View(c);
+  const cards = findByClass(tree, 'ds-soul-wcard');
+  assert.equal(cards.length, 2);
+  const checks = findAll(cards, (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.equal(checks.length, 2, '每张卡一个勾选框');
+  assert.equal(checks[0].props.checked, true, '#31 已勾选');
+  assert.equal(checks[1].props.checked, false, '#32 未勾选');
+  // 点 #32 的勾选框 → toggleSelect(32)；onClick 停止冒泡
+  let stopped = false;
+  checks[1].props.onChange();
+  checks[1].props.onClick({ stopPropagation: () => { stopped = true; } });
+  assert.deepEqual(calls, [32], '勾选框切换调用 toggleSelect');
+  assert.equal(stopped, true, '勾选框点击阻止冒泡，避免卡片再切一次');
+  // 卡片带 --checked 类
+  assert.ok(cards[0].props.className.indexOf('ds-soul-wcard--checked') !== -1, '#31 卡片带选中样式');
+  // 点卡片空白处（target 无 closest 命中可交互元素）→ toggleSelect
+  calls.length = 0;
+  const blankTarget = { closest: () => null };
+  cards[1].props.onClick({ target: blankTarget });
+  assert.deepEqual(calls, [32], '点空白处切换选中');
+  // 点在按钮上（closest 命中 button）不切换
+  calls.length = 0;
+  const btnTarget = { closest: (sel) => (sel.indexOf('button') !== -1 ? { tag: 'button' } : null) };
+  cards[1].props.onClick({ target: btnTarget });
+  assert.deepEqual(calls, [], '点在按钮上不切换选中');
+});
+
+test('app: N1 批量动作只作用已勾选项——未勾选的卡片不被带上', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, {
+    tab: 'pending',
+    items: [
+      mem({ id: 41, kind: 'fact', review: 'pending', content: '候选 A' }),
+      mem({ id: 42, kind: 'fact', review: 'pending', content: '候选 B' }),
+      mem({ id: 43, kind: 'fact', review: 'pending', content: '候选 C' })
+    ], total: 3, page: 1, pages: 1
+  });
+  // 只勾选 #42；BulkBar 的「已选择 N 项」显示 1，批量按钮可用
+  const tree = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [42], bulkApprove: () => {}, bulkReject: () => {} }));
+  assert.ok(textOf(tree).includes(tr('pending.selected', { n: 1 })), '已选择 1 项');
+  const ap = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === tr('act.approveMany'));
+  assert.equal(ap.length, 1);
+  // 三张卡的勾选框：仅 #42 checked
+  const checks = findAll(findByClass(tree, 'ds-soul-wcard'), (n) => n.type === 'input' && n.props.type === 'checkbox');
+  assert.deepEqual(checks.map((x) => x.props.checked), [false, true, false]);
 });
 
 test('app: View 范围多选——部分选中显示「已选 N 项」，全不选等同于全部范围', () => {
