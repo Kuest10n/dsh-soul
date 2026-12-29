@@ -2872,3 +2872,30 @@ test('N4：选择会话按当前范围过滤，范围无会话显示范围空态
   assert.equal(emptyText.includes('项目会话'), false, '空态时不再列出会话');
   assert.equal(emptyText.includes('全局会话'), false, '空态时不再列出会话');
 });
+
+// —— N5：「有危险操作进行中」横幅只由清空类操作触发，提炼进行中只体现在按钮上 ——
+test('N5：危险操作横幅只由清空类操作触发，提炼进行中不弹横幅', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const bannerText = tr('footer.busyLock');
+  // 提炼进行中：footer 里不得出现危险操作横幅，但提炼按钮应显示「提炼中」文案
+  const exTree = appObj.View(baseC(win, { snap: snapOf(DS), busy: 'extractNow' }));
+  const exFooter = findByClass(exTree, 'ds-soul-maint');
+  assert.equal(exFooter.length, 1, '提炼进行中 footer 仍在');
+  assert.equal(textOf(exFooter[0]).includes(bannerText), false, '提炼进行中不显示危险操作横幅');
+  assert.ok(textOf(exFooter[0]).includes(tr('act.extracting')), '提炼进度体现在按钮文案上');
+  // 清空类操作进行中：必须显示危险操作横幅
+  for (const op of ['clearRaw', 'purgeDeletedRaw', 'purge', 'clearProjectMode', 'clearSessionMode']) {
+    const tree = appObj.View(baseC(win, { snap: snapOf(DS), busy: op }));
+    const footer = findByClass(tree, 'ds-soul-maint');
+    assert.equal(footer.length, 1, '清空类操作 ' + op + ' footer 在');
+    assert.ok(textOf(footer[0]).includes(bannerText), '清空类操作 ' + op + ' 显示危险操作横幅');
+  }
+  // 其它普通操作（导出/导入/编辑）也不弹横幅
+  for (const op of ['export', 'import', 'saveEdit', 'add', 'detail']) {
+    const footer = findByClass(appObj.View(baseC(win, { snap: snapOf(DS), busy: op })), 'ds-soul-maint');
+    assert.equal(textOf(footer[0]).includes(bannerText), false, '普通操作 ' + op + ' 不弹危险横幅');
+  }
+});
