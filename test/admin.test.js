@@ -1499,8 +1499,38 @@ test('M4：snapshot.sessions 带宿主标题与时间（不落库）；无标题
   const s2 = snap.sessions.find((s) => s.sessionId === 's2');
   assert.equal(s1.title, '整理会议纪要');
   assert.equal(s1.updatedAt, '2026-12-28T10:00:00.000Z');
-  assert.equal(s2.title, null, '取不到标题时留 null，由前端回退短 ID');
+  // N2：宿主无标题时第二级回退——用本插件原话库首条用户发言前 30 字（此处 s2 首条是 'hi'）。
+  assert.equal(s2.title, 'hi', '宿主无标题 → 用首条用户发言前 30 字');
   assert.equal(s2.updatedAt, null);
+});
+
+// —— N2：标题三级回退——宿主标题 → 首条用户发言前 30 字 → null（前端回退短 ID） ——
+test('N2：会话标题三级回退，首条用户发言截 30 字，无用户发言才留 null', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const insRaw = db.prepare(`INSERT INTO raw_messages (session_id, msg_index, role, text, deleted, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  // s1：宿主有标题，直接用它（不走上限截断）
+  insRaw.run('s1', 0, 'user', '这段用户发言不该覆盖宿主标题', 0, NOW, NOW);
+  // s2：宿主无标题，首条用户发言很长 → 截前 30 字加省略号
+  const longText = '这是一段非常长的用户首条发言用来测试三十字截断是否生效呀呀呀呀呀呀呀';
+  insRaw.run('s2', 0, 'assistant', '助手先说话', 0, NOW, NOW);
+  insRaw.run('s2', 1, 'user', longText, 0, NOW, NOW);
+  // s3：宿主无标题，且没有任何用户发言 → null（前端回退短 ID）
+  insRaw.run('s3', 0, 'assistant', '只有助手', 0, NOW, NOW);
+  // s4：首条用户发言被删除 → 不应被当作标题，null
+  insRaw.run('s4', 0, 'user', '已删除的首条', 1, NOW, NOW);
+  const titles = new Map([['s1', { title: '宿主给的标题', updatedAt: NOW }]]);
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS, sessionTitles: () => titles });
+  const snap = api.snapshot({ tab: 'pending' });
+  const byId = (id) => snap.sessions.find((s) => s.sessionId === id);
+  assert.equal(byId('s1').title, '宿主给的标题', '一级：宿主标题优先，不被首条发言覆盖');
+  const s2title = byId('s2').title;
+  assert.equal([...s2title.replace('…', '')].length, 30, '二级：首条用户发言截 30 字');
+  assert.ok(s2title.endsWith('…'), '截断时加省略号');
+  assert.ok(longText.startsWith(s2title.replace('…', '')), '取的是首条用户发言的开头');
+  assert.equal(byId('s3').title, null, '三级：无用户发言留 null');
+  assert.equal(byId('s4').title, null, '已删除的首条用户发言不算标题');
 });
 
 // —— L2：模型列表来源、成对写入、线路测试透传 ——

@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createActiveSessionTracker } from '../lib/active-sessions.js';
 
-function fakeCtx({ listSessions, hasOn = true } = {}) {
+function fakeCtx({ listSessions, readTitleSnapshots, readTitle, hasOn = true } = {}) {
   const handlers = new Map();
   const ctx = {
     get(name) {
       if (name !== 'sessionQuery') return undefined;
       if (!listSessions) return undefined;
-      return { listSessions };
+      const svc = { listSessions };
+      if (typeof readTitleSnapshots === 'function') svc.readTitleSnapshots = readTitleSnapshots;
+      if (typeof readTitle === 'function') svc.readTitle = readTitle;
+      return svc;
     },
     on(name, fn) {
       handlers.set(name, fn);
@@ -124,24 +127,49 @@ test('active-sessions: 刷新失败时保留已有快照；dispose 摘监听、�
   assert.equal(second.activeSessionIds(), null);
 });
 
-// M4：标题在内存快照里（不落库），随刷新更新，过期返回 null。
-test('active-sessions: sessionTitles 从宿主会话列表取标题与时间（不落库），过期返回 null', async () => {
+// M4/N2：真实宿主 SessionRecord.header 没有 title —— 标题必须走 readTitleSnapshots()。
+test('active-sessions: sessionTitles 走 readTitleSnapshots 取标题与时间（不落库），过期返回 null', async () => {
   let now = 1_000_000;
-  const list = [
-    { header: { id: 's1', title: '整理会议纪要', updatedAt: '2026-12-28T10:00:00.000Z' } },
-    { header: { id: 's2' } },
-    { id: 's3', title: '顶层标题' },
-  ];
-  const { ctx } = fakeCtx({ listSessions: async () => list });
+  const list = [{ header: { id: 's1' } }, { header: { id: 's2' } }];
+  const titleCalls = [];
+  const readTitleSnapshots = async (ids) => {
+    titleCalls.push(ids.slice());
+    return [
+      { sessionId: 's1', status: 'fulfilled', value: { session: { id: 's1' }, title: { title: '整理会议纪要', updatedAt: 1735378200000 } } },
+      { sessionId: 's2', status: 'fulfilled', value: { session: { id: 's2' } } },
+    ];
+  };
+  const { ctx } = fakeCtx({ listSessions: async () => list, readTitleSnapshots });
   const tracker = createActiveSessionTracker(ctx, { timer: false, maxAgeMs: 100, now: () => now });
   await tracker.refresh();
   const m = tracker.sessionTitles();
   assert.equal(m.get('s1').title, '整理会议纪要');
-  assert.equal(m.get('s1').updatedAt, '2026-12-28T10:00:00.000Z');
-  assert.equal(m.has('s2'), false, '既无标题也无时间的不进表');
-  assert.equal(m.get('s3').title, '顶层标题');
+  assert.equal(m.get('s1').updatedAt, new Date(1735378200000).toISOString());
+  assert.equal(m.has('s2'), false, '没有标题也没有时间的不进表');
+  assert.deepEqual(titleCalls[0].sort(), ['s1', 's2']);
   now += 101;
   assert.equal(tracker.sessionTitles(), null, '过期后返回 null');
   tracker.dispose();
   assert.equal(tracker.sessionTitles(), null);
+});
+
+test('active-sessions: readTitleSnapshots 缺失/抛错时退回 header.title 回退，不影响活跃集合', async () => {
+  // 缺失 readTitleSnapshots：保留 legacy header.title 回退。
+  const legacyList = [{ header: { id: 's1', title: '顶层标题' } }, { id: 's3', title: '裸标题' }];
+  const legacy = createActiveSessionTracker(fakeCtx({ listSessions: async () => legacyList }).ctx, { timer: false });
+  await legacy.refresh();
+  assert.equal(legacy.sessionTitles().get('s1').title, '顶层标题');
+  assert.equal(legacy.sessionTitles().get('s3').title, '裸标题');
+  assert.deepEqual([...legacy.activeSessionIds()].sort(), ['s1', 's3']);
+  legacy.dispose();
+
+  // 抛错：标题拉取失败不阻断活跃集合，快照仍可用。
+  const failing = createActiveSessionTracker(fakeCtx({
+    listSessions: async () => [{ header: { id: 's1' } }],
+    readTitleSnapshots: async () => { throw new Error('title boom'); },
+  }).ctx, { timer: false });
+  await failing.refresh();
+  assert.deepEqual([...failing.activeSessionIds()], ['s1']);
+  assert.equal(failing.status().available, true);
+  failing.dispose();
 });
