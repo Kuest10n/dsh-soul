@@ -202,8 +202,11 @@ test('capture：idleRole 口径可配（all 默认含助手；user 只数用户�
   assert.equal(capUser.tick(T0MS + 11 * 60000).enqueued, 1);
   assert.equal(jobsOf(a.store, 'only-user').length, 1);
   assert.equal(jobsOf(a.store, 'only-assistant').length, 0);
-  // 默认 idleRole='all'
-  sayN(capUser, 'mix', 'assistant', 4, T0MS);
+  // idleRole='user' 只数用户消息：1 条用户 + 3 条助手 = 4 条消息，但只有 1 条用户 → 不到 4 条用户，不触发
+  say(capUser, 'mix', 'user', 'u0', 0, T0MS);
+  say(capUser, 'mix', 'assistant', 'a1', 1, T0MS);
+  say(capUser, 'mix', 'assistant', 'a2', 2, T0MS);
+  say(capUser, 'mix', 'assistant', 'a3', 3, T0MS);
   assert.equal(capUser.tick(T0MS + 11 * 60000).planned.find((p) => p.sessionId === 'mix').reason, 'not_idle');
 
   // 待处理/运行中/失败的任务不会被重复入队；两次触发之间范围衔接
@@ -651,4 +654,34 @@ test('I1：每日批次跳过太短的会话（<3 条或 <300 字符），达到
   const okPlan = cap.planJobs('t1', { trigger: 'force', batch: true, now: P(1) });
   assert.equal(okPlan.triggered, true);
   assert.equal(jobsOf(store, 't1').length, 1);
+});
+
+// —— N3：没有任何用户发言的机器会话（如子代理会话）不捕获、不参与提炼；已捕获的原话保留不删 ——
+test('N3：机器会话不捕获、不参与提炼；有用户发言后助手消息照常捕获', () => {
+  const { store, config } = makeEnv({ capture: { turnsPerJob: 100, idleMinutes: 10, minIdleMessages: 4 } });
+  const cap = createCapture({ store, config, now: () => new Date(T0MS) });
+  // 只有助手消息的会话：observe 跳过，不写 raw、不入队
+  const skip = say(cap, 'machine', 'assistant', '子代理输出', 0, T0MS);
+  assert.equal(skip.ok, true);
+  assert.equal(skip.skipped, true);
+  assert.equal(skip.reason, 'machine_session');
+  assert.equal(store.listRawRange('machine', 0, 10).length, 0, '机器会话不落原话');
+  assert.equal(store.hasUserMessage('machine'), false);
+  assert.equal(cap.planJobs('machine', { trigger: 'force', now: T0MS }).reason, 'machine');
+  assert.equal(jobsOf(store, 'machine').length, 0);
+  // 有用户发言的会话：用户消息先落库，之后的助手消息照常捕获
+  say(cap, 'human', 'user', '帮我看看这段代码', 0, T0MS);
+  const ok = say(cap, 'human', 'assistant', '好的，我先看结论。', 1, T0MS + 1000);
+  assert.equal(ok.skipped, undefined);
+  assert.equal(ok.inserted, true);
+  assert.equal(store.hasUserMessage('human'), true);
+  assert.equal(store.listRawRange('human', 0, 1).length, 2);
+  // 已捕获的机器会话原话（历史数据）：tick / 批次 flush 也不给它入队，原话仍在库里
+  store.addRawMessage({ sessionId: 'legacy-machine', msgIndex: 0, role: 'assistant', text: '旧机器输出一', createdAt: T0 });
+  store.addRawMessage({ sessionId: 'legacy-machine', msgIndex: 1, role: 'assistant', text: '旧机器输出二', createdAt: T0 });
+  assert.equal(cap.planJobs('legacy-machine', { trigger: 'force', batch: true, now: T0MS }).reason, 'machine');
+  assert.equal(cap.tick(T0MS + 60 * 60000).planned.find((p) => p.sessionId === 'legacy-machine').reason, 'machine');
+  assert.equal(cap.flush(T0MS + 60 * 60000).planned.find((p) => p.sessionId === 'legacy-machine').reason, 'machine');
+  assert.equal(jobsOf(store, 'legacy-machine').length, 0);
+  assert.equal(store.listRawRange('legacy-machine', 0, 1).length, 2, '已捕获的机器会话原话保留不删');
 });

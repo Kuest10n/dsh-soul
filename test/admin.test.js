@@ -77,7 +77,7 @@ test('snapshot：空库结构、标签页顺序、统计字段与 capture 状态
   assert.deepEqual(r.stats.jobs24h, { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 });
   assert.deepEqual(r.stats.queue, { done: 0, failed: 0, dropped: 0, pending: 0, running: 0 });
   assert.equal(r.stats.strictReview, false);
-  assert.deepEqual(r.raw, { sessions: 0, activeMessages: 0, deletedMessages: 0 });
+  assert.deepEqual(r.raw, { sessions: 0, activeMessages: 0, deletedMessages: 0, machineSessions: 0, machineMessages: 0 });
   // 无 llm 时 capture 为 null
   assert.equal(setup().api.snapshot().stats.capture, null);
   // JSON 可序列化
@@ -682,7 +682,7 @@ test('raw：rawSessions 汇总、raw 标签分页/查询/session 过滤、clearR
   assert.equal(snap.stats.counts.raw, 5);
   assert.deepEqual(snap.stats.jobs24h, { done: 1, failed: 1, dropped: 0, pending: 0, running: 0 });
   assert.deepEqual(snap.stats.queue, { done: 2, failed: 1, dropped: 0, pending: 0, running: 0 });
-  assert.deepEqual(snap.raw, { sessions: 2, activeMessages: 5, deletedMessages: 0 });
+  assert.deepEqual(snap.raw, { sessions: 2, activeMessages: 5, deletedMessages: 0, machineSessions: 0, machineMessages: 0 });
   assert.ok(Array.isArray(snap.sessions));
   assert.equal(snap.sessions.length, 2);
   assert.equal(snap.sessions.find((s) => s.sessionId === 's2').messages, 3);
@@ -700,7 +700,7 @@ test('raw：rawSessions 汇总、raw 标签分页/查询/session 过滤、clearR
   const rs = api.rawSessions();
   assert.equal(rs.ok, true);
   assert.equal(rs.total, 2);
-  assert.deepEqual(rs.summary, { sessions: 2, activeMessages: 5, deletedMessages: 0 });
+  assert.deepEqual(rs.summary, { sessions: 2, activeMessages: 5, deletedMessages: 0, machineSessions: 0, machineMessages: 0 });
 
   // syncDeletedRaw 未提供 activeSessionIds → 结构化失败
   assert.equal(api.syncDeletedRaw().error, 'active_sessions_unavailable');
@@ -733,7 +733,7 @@ test('raw：rawSessions 汇总、raw 标签分页/查询/session 过滤、clearR
   assert.equal(api.snapshot({ tab: 'raw' }).total, 2);
   assert.equal(api.snapshot({ tab: 'raw', session: 's2' }).total, 0);
   assert.equal(api.snapshot({ tab: 'raw', status: 'all' }).total, 5);
-  assert.deepEqual(api.snapshot({ tab: 'raw' }).raw, { sessions: 2, activeMessages: 2, deletedMessages: 3 });
+  assert.deepEqual(api.snapshot({ tab: 'raw' }).raw, { sessions: 2, activeMessages: 2, deletedMessages: 3, machineSessions: 0, machineMessages: 0 });
   // 删除后 FTS 索引行带 deleted=1（raw_au 触发器同步），deleted=0 的检索结果不再命中
   assert.equal(n(db, "SELECT COUNT(*) AS c FROM raw_fts WHERE raw_fts MATCH '天气' AND deleted = 0"), 0);
   assert.equal(n(db, "SELECT COUNT(*) AS c FROM raw_fts WHERE raw_fts MATCH '天气' AND deleted = 1"), 1);
@@ -764,7 +764,7 @@ test('raw：rawSessions 汇总、raw 标签分页/查询/session 过滤、clearR
   assert.equal(n(db, 'SELECT COUNT(*) AS c FROM raw_messages'), 1);
   assert.equal(n(db, 'SELECT COUNT(*) AS c FROM raw_fts'), 1, 'FTS 索引同步清理');
   assert.equal(api.purgeDeletedRaw().purged, 0);
-  assert.deepEqual(api.snapshot({ tab: 'raw' }).raw, { sessions: 1, activeMessages: 1, deletedMessages: 0 });
+  assert.deepEqual(api.snapshot({ tab: 'raw' }).raw, { sessions: 1, activeMessages: 1, deletedMessages: 0, machineSessions: 0, machineMessages: 0 });
 });
 
 test('export/import：导出结构、导入到新库（全部 pending）、重复导入 skipped、非法包报错', () => {
@@ -1529,7 +1529,7 @@ test('N2：会话标题三级回退，首条用户发言截 30 字，无用户�
   assert.equal([...s2title.replace('…', '')].length, 30, '二级：首条用户发言截 30 字');
   assert.ok(s2title.endsWith('…'), '截断时加省略号');
   assert.ok(longText.startsWith(s2title.replace('…', '')), '取的是首条用户发言的开头');
-  assert.equal(byId('s3').title, null, '三级：无用户发言留 null');
+  assert.equal(byId('s3'), undefined, 'N3：无用户发言的机器会话不进选择会话列表（s4 覆盖标题 null 路径）');
   assert.equal(byId('s4').title, null, '已删除的首条用户发言不算标题');
 });
 
@@ -1641,4 +1641,28 @@ test('M1：modelOptions 归一 groups/default/failures，缺省与异常都有�
   assert.equal(b.ok, false);
   assert.equal(b.error, 'internal');
   assert.match(String(b.message), /catalog down/);
+});
+
+// —— N3：没有任何用户发言的机器会话不进选择会话列表、不参与提炼；已捕获的原话保留只统计 ——
+test('N3：机器会话不进选择会话列表，原话保留只在汇总里计数', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  store.addRawMessage({ sessionId: 's-human', msgIndex: 0, role: 'user', text: '用户发言', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-human', msgIndex: 1, role: 'assistant', text: '助手回复', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-machine', msgIndex: 0, role: 'assistant', text: '子代理输出一', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-machine', msgIndex: 1, role: 'assistant', text: '子代理输出二', createdAt: NOW });
+  assert.equal(store.hasUserMessage('s-human'), true);
+  assert.equal(store.hasUserMessage('s-machine'), false);
+  assert.deepEqual(store.listMachineSessions(), ['s-machine']);
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const snap = api.snapshot({ tab: 'raw' });
+  assert.deepEqual(snap.sessions.map((s) => s.sessionId), ['s-human'], '机器会话不进选择会话列表');
+  assert.equal(snap.raw.sessions, 1, '汇总会话数只数有人类发言的会话');
+  assert.equal(snap.raw.activeMessages, 4, '机器会话原话保留不删');
+  assert.equal(snap.raw.machineSessions, 1);
+  assert.equal(snap.raw.machineMessages, 2);
+  const rs = api.rawSessions();
+  assert.equal(rs.total, 1);
+  assert.equal(rs.sessions[0].sessionId, 's-human');
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM raw_messages WHERE session_id = 's-machine' AND deleted = 0").get().c, 2, '只统计不删除');
 });

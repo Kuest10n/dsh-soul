@@ -343,7 +343,7 @@ test('helpers: normalizeSnapshot yields canonical stats/tabs/items/raw', () => {
   assert.equal(s.stats.capture.provider, 'deepseek');
   assert.equal(s.stats.capture.configured, true);
   same(s.stats.rules, ['sensitive_regex', 'injection_guard']);
-  same(s.raw, { sessions: 2, activeMessages: 9, deletedMessages: 4 });
+  same(s.raw, { sessions: 2, activeMessages: 9, deletedMessages: 4, machineSessions: 0, machineMessages: 0 });
 
   // raw summary falls back to stats.counts.raw when no raw object is present
   const noRaw = U.normalizeSnapshot(rawSnapshot({ raw: undefined }));
@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 696, 'exact key count: … + N1 勾选框 + N4 空态/未选会话');
+  assert.equal(zk.length, 697, 'exact key count: … + N1 勾选框 + N4 空态/未选会话 + N3 机器会话说明');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -2898,4 +2898,25 @@ test('N5：危险操作横幅只由清空类操作触发，提炼进行中不弹
     const footer = findByClass(appObj.View(baseC(win, { snap: snapOf(DS), busy: op })), 'ds-soul-maint');
     assert.equal(textOf(footer[0]).includes(bannerText), false, '普通操作 ' + op + ' 不弹危险横幅');
   }
+});
+
+// —— N3：机器会话（无用户发言）只统计数量，不列进选择会话条 ——
+test('N3：原话汇总显示机器会话计数，机器会话不出现在会话条里', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const s = snapOf(DS, {
+    tab: 'raw', status: 'all',
+    raw: { sessions: 1, activeMessages: 7, deletedMessages: 0, machineSessions: 3, machineMessages: 4 },
+    items: [], total: 0, pages: 0, sessions: [{ sessionId: 'sess-human', messages: 3, deleted: 0, total: 3 }]
+  });
+  const text = textOf(appObj.View(baseC(win, { tab: 'raw', snap: s, status: 'all' })));
+  assert.ok(text.includes(tr('raw.machineNote', { sessions: 3, messages: 4 })), '显示机器会话计数');
+  assert.ok(text.includes('sess-human'));
+  assert.equal(text.includes('sess-machine'), false, '机器会话不列在会话条');
+  // 没有机器会话时不显示该提示
+  const s2 = snapOf(DS, { tab: 'raw', status: 'all', raw: { sessions: 1, activeMessages: 7, deletedMessages: 0, machineSessions: 0, machineMessages: 0 }, items: [], total: 0, pages: 0, sessions: [] });
+  const text2 = textOf(appObj.View(baseC(win, { tab: 'raw', snap: s2, status: 'all' })));
+  assert.equal(text2.includes(tr('raw.machineNote', { sessions: 0, messages: 0 })), false, '无机器会话时不显示提示');
 });
