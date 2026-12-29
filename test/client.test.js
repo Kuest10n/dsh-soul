@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 694, 'exact key count: … + N1 待确认勾选框 aria-label');
+  assert.equal(zk.length, 696, 'exact key count: … + N1 勾选框 + N4 空态/未选会话');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -2841,4 +2841,34 @@ test('M4：会话列表显示标题，取不到标题回退「会话 …短ID」
   const fnames = findByClass(filtered, 'ds-soul-modes__name').map((n) => String(textOf(n)));
   assert.ok(fnames.includes('整理会议纪要'));
   assert.equal(fnames.includes(tr('mode.sessionFallback', { id: '\u20268e7d6c' })), false, '不匹配的会话被过滤');
+});
+
+// —— N4：选择会话只列出当前范围可选的会话；当前范围没有就显示范围空态，不再「暂无可选会话」却列出会话 ——
+test('N4：选择会话按当前范围过滤，范围无会话显示范围空态', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const proj = 'project:E:/work/demo';
+  const s = snapOf(DS);
+  s.scopes = ['global', proj];
+  s.modes = { projects: [], sessions: [] };
+  s.sessions = [
+    { sessionId: 'sess-proj', title: '项目会话', scope: proj, messages: 2, deleted: 0, jobs: {} },
+    { sessionId: 'sess-glob', title: '全局会话', scope: 'global', messages: 1, deleted: 0, jobs: {} },
+  ];
+  // 全部范围：两个都列出
+  const allNames = findByClass(appObj.View(baseC(win, { snap: s, scope: 'all' })), 'ds-soul-modes__name').map((n) => String(textOf(n)));
+  assert.ok(allNames.includes('项目会话') && allNames.includes('全局会话'), '全部范围列出所有会话：' + allNames.join('|'));
+  // 只看项目范围：只列出项目会话
+  const projTree = appObj.View(baseC(win, { snap: s, scope: proj }));
+  const projNames = findByClass(projTree, 'ds-soul-modes__name').map((n) => String(textOf(n)));
+  assert.ok(projNames.includes('项目会话'), '当前范围含项目会话：' + projNames.join('|'));
+  assert.equal(projNames.includes('全局会话'), false, '别的范围的会话被过滤');
+  // 当前范围里没有任何会话 → 显示范围空态，而不是「暂无可选会话」却仍列出会话
+  const emptyTree = appObj.View(baseC(win, { snap: s, scope: 'project:E:/empty' }));
+  const emptyText = textOf(emptyTree);
+  assert.ok(emptyText.includes(tr('mode.sessionScopeNone')), '当前范围无会话显示范围空态');
+  assert.equal(emptyText.includes('项目会话'), false, '空态时不再列出会话');
+  assert.equal(emptyText.includes('全局会话'), false, '空态时不再列出会话');
 });

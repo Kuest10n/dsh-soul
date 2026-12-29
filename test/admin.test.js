@@ -1533,6 +1533,22 @@ test('N2：会话标题三级回退，首条用户发言截 30 字，无用户�
   assert.equal(byId('s4').title, null, '已删除的首条用户发言不算标题');
 });
 
+// —— N4：session 行带所属 scope（最近一条非 global 原话），纯全局会话为 'global' ——
+test('N4：snapshot.sessions 带所属 scope，供客户端按当前范围过滤', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  const insRaw = db.prepare(`INSERT INTO raw_messages (session_id, msg_index, role, text, deleted, scope, created_at, updated_at)
+    VALUES (?, ?, 'user', ?, 0, ?, ?, ?)`);
+  const projScope = normalizeScope('project:E:/work/demo');
+  insRaw.run('s-proj', 0, 'proj msg', projScope, NOW, NOW);
+  insRaw.run('s-glob', 0, 'glob msg', 'global', NOW, NOW);
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const snap = api.snapshot({ tab: 'pending' });
+  const byId = (id) => snap.sessions.find((s) => s.sessionId === id);
+  assert.equal(byId('s-proj').scope, projScope, '项目会话带项目 scope');
+  assert.equal(byId('s-glob').scope, 'global', '纯全局会话 scope 为 global');
+});
+
 // —— L2：模型列表来源、成对写入、线路测试透传 ——
 test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
   const db = openDatabase({ path: ':memory:' });
