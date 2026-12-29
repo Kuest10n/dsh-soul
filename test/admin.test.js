@@ -1685,3 +1685,18 @@ test('O2：待确认条目带来源标记（机器会话来源 → sourceMachine
   assert.equal(byContent['没有来源'].sourceMachine, false);
   assert.equal(byContent['来自人类会话'].source_session, 's-human', '来源会话 id 原样保留，前端按它取标题');
 });
+
+// —— O3：快照带原话角色分布 rawRoles（诊断角色映射异常用）——
+test('O3：快照 rawRoles 统计 user / assistant / other（只数未删除原话）', () => {
+  const db = openDatabase({ path: ':memory:' });
+  const store = createSoulStore({ db, config: Config, clock: () => new Date(NOW), log: () => {} });
+  store.addRawMessage({ sessionId: 's-human', msgIndex: 0, role: 'user', text: '用户发言一', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-human', msgIndex: 1, role: 'assistant', text: '助手回复', createdAt: NOW });
+  store.addRawMessage({ sessionId: 's-machine', msgIndex: 0, role: 'assistant', text: '子代理输出', createdAt: NOW });
+  const api = createAdminApi({ store, config: Config, now: () => NOW_MS });
+  const snap = api.snapshot({ tab: 'profile' });
+  assert.deepEqual(snap.rawRoles, { user: 1, assistant: 2, other: 0 });
+  // 只有机器会话（无 user）时 user=0，前端据此显示角色分布异常警告
+  db.prepare("DELETE FROM raw_messages WHERE session_id = 's-human'").run();
+  assert.deepEqual(api.snapshot({ tab: 'profile' }).rawRoles, { user: 0, assistant: 1, other: 0 });
+});

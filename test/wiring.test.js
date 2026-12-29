@@ -143,6 +143,22 @@ test('extractEventMessage / textOfContent：只取正文块、跳过合成便签
   assert.equal(extractEventMessage(session(), { type: 'turn/end', seq: 7, data: {} }), null);
 });
 
+// O3：固定「用户发言角色映射」——宿主 0.4.0-rc.1 下用户发言事件（user/message，source.kind='user'）必须映射成 role='user'，
+// 不能被当成助手/机器会话；只有 source.kind 非 'user' 的合成消息才跳过。
+test('O3：用户发言角色映射固定——user/message（source.kind=user）→ role=user，assistant/message → role=assistant', () => {
+  const evt = { type: 'user/message', seq: 3, time: T0, data: { id: 'u3', role: 'user', content: [{ type: 'text', text: '继续任务' }], source: { kind: 'user' } } };
+  assert.deepEqual(extractEventMessage(session('real'), evt), { sessionId: 'real', msgIndex: 3, role: 'user', text: '继续任务' });
+  // 同一事件不带 source 时也按 user 处理（宿主老版本没有 source 字段）
+  assert.equal(extractEventMessage(session('real'), { type: 'user/message', seq: 4, data: { role: 'user', content: [{ type: 'text', text: '老形状' }] } }).role, 'user');
+  // 助手消息 → assistant
+  const a = extractEventMessage(session('real'), { type: 'assistant/message', seq: 5, data: { message: { role: 'assistant', content: [{ type: 'text', text: '好的' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
+  assert.deepEqual(a, { sessionId: 'real', msgIndex: 5, role: 'assistant', text: '好的' });
+  // 用户事件里混入 role=assistant（异常形状）不记录
+  assert.equal(extractEventMessage(session('real'), { type: 'user/message', seq: 6, data: { role: 'assistant', content: [{ type: 'text', text: '角色不符' }] } }), null);
+  // 合成便签（source.kind 非 user）不当作原话
+  assert.equal(extractEventMessage(session('real'), { type: 'user/message', seq: 7, data: { role: 'user', content: [{ type: 'text', text: '[dsh-soul 记忆便签] …' }], source: { kind: 'dsh-soul' } } }), null);
+});
+
 test('事件 → raw：仅存 user/assistant 正文；便签/空文本/纯工具步骤跳过；重复 seq 幂等', () => {
   const env = makeEnv();
   const ctx = makeCtx();
