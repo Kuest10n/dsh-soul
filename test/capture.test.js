@@ -685,3 +685,50 @@ test('N3：机器会话不捕获、不参与提炼；有用户发言后助手消
   assert.equal(jobsOf(store, 'legacy-machine').length, 0);
   assert.equal(store.listRawRange('legacy-machine', 0, 1).length, 2, '已捕获的机器会话原话保留不删');
 });
+
+// —— O4a：机器会话（无用户发言）遗留的 pending 任务在入队与 tick 时都被丢弃，reason='machine'，不执行；已认领的不动 ——
+test('O4a：机器会话的待处理任务在入队与 tick 时都被丢弃（reason=machine），已认领的不动', () => {
+  const { store, config } = makeEnv({ capture: { turnsPerJob: 100, idleMinutes: 10, minIdleMessages: 4 } });
+  const cap = createCapture({ store, config, now: () => new Date(T0MS) });
+  const ts = new Date(T0MS).toISOString();
+  // 历史遗留：三个机器会话各有 1 个 pending 任务，一个人类会话有 1 个 pending 任务
+  for (const sid of ['machine-plan', 'machine-running', 'machine-tick', 'human-x']) {
+    store.addRawMessage({ sessionId: sid, msgIndex: 0, role: sid === 'human-x' ? 'user' : 'assistant', text: '原话一条', createdAt: ts });
+  }
+  const jPlan = store.enqueueJobs('machine-plan', [{ from: 0, to: 0 }], ts);
+  const jRun = store.enqueueJobs('machine-running', [{ from: 0, to: 0 }], ts);
+  const jTick = store.enqueueJobs('machine-tick', [{ from: 0, to: 0 }], ts);
+  const jHuman = store.enqueueJobs('human-x', [{ from: 0, to: 0 }], ts);
+  assert.equal(jPlan.ok && jRun.ok && jTick.ok && jHuman.ok, true);
+  assert.equal(jobsOf(store, 'machine-plan')[0].status, 'pending');
+
+  // ① 入队（planJobs）时：machine-plan 的 pending 被丢弃，reason='machine'
+  const plan = cap.planJobs('machine-plan', { trigger: 'idle', now: T0MS + 11 * 60000 });
+  assert.equal(plan.reason, 'machine');
+  assert.equal(plan.triggered, false);
+  assert.equal(plan.dropped, 1);
+  const afterPlan = store.getJobById(jPlan.jobs[0].id);
+  assert.equal(afterPlan.status, 'dropped');
+  assert.equal(afterPlan.last_error, 'machine');
+  assert.equal(afterPlan.claimed_by, null);
+
+  // 认领一个机器任务（running）——之后 tick 不得动它
+  const claimed = store.claimNextJob({ workerId: 'w1', now: new Date(T0MS + 1000).toISOString() });
+  assert.equal(claimed.id, jRun.jobs[0].id);
+  assert.equal(claimed.status, 'running');
+
+  // ② tick 时：machine-tick 的 pending 被丢弃；running 的机器任务与人类会话的 pending 都不动
+  const t = cap.tick(T0MS + 11 * 60000);
+  assert.equal(t.ok, true);
+  assert.equal(t.dropped, 1, 'tick 丢弃 1 个机器会话待处理任务');
+  const afterTick = store.getJobById(jTick.jobs[0].id);
+  assert.equal(afterTick.status, 'dropped');
+  assert.equal(afterTick.last_error, 'machine');
+  assert.equal(store.getJobById(jRun.jobs[0].id).status, 'running', '已认领的机器任务不动');
+  assert.equal(store.getJobById(jHuman.jobs[0].id).status, 'pending', '人类会话的 pending 不动');
+  // 被丢弃的任务不会再被认领：下一条可认领的是人类会话的任务（machine-running 仍在 10 分钟租约内，不可重认领）
+  const next = store.claimNextJob({ workerId: 'w1', now: new Date(T0MS + 5 * 60000).toISOString() });
+  assert.equal(next.id, jHuman.jobs[0].id);
+  // 再次 tick 不重复丢弃
+  assert.equal(cap.tick(T0MS + 13 * 60000).dropped, 0);
+});
