@@ -389,7 +389,7 @@ test('helpers: i18n translator, vars, fallback, language detection', () => {
   const ek = Object.keys(i18n.MESSAGES.en).sort();
   same(zk, ek);
   assert.ok(zk.length >= 469, 'baseline keys are preserved');
-  assert.equal(zk.length, 697, 'exact key count: … + N1 勾选框 + N4 空态/未选会话 + N3 机器会话说明');
+  assert.equal(zk.length, 699, 'exact key count: … + N1 勾选框 + N4 空态/未选会话 + N3 机器会话说明 + O2 来源行');
   for (const k of ['reason.dedup_duplicate', 'reason.dedup_correction', 'reason.other', 'settings.coexistAutoUndetected', 'form.edit.latestTitle', 'form.edit.sensitive', 'confirm.purge.title', 'pending.processedHint', 'report.fail.title', 'failure.title']) {
     assert.ok(i18n.MESSAGES.zh[k] && i18n.MESSAGES.en[k], 'paired key ' + k);
   }
@@ -886,6 +886,42 @@ test('app: View pending tab — review cards, selection, bulk actions and filter
   // pending empty while filtered
   const filteredTree = appObj.View(baseC(win, { tab: 'pending', snap: empty, scopes: ['global'] }));
   assert.ok(textOf(filteredTree).includes(tr('state.emptyFiltered')));
+});
+
+test('app: O2 待确认卡片显示来源——「来自：标题 · 时间」，取不到标题回退短 ID，机器会话单独标注', () => {
+  const win = loadHelpers();
+  loadInto(win, [APP_FILE]);
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  const nowIso = new Date().toISOString();
+  const s = snapOf(DS, {
+    tab: 'pending',
+    items: [
+      mem({ id: 41, kind: 'fact', review: 'pending', content: '候选甲', source_session: 'sess-abc123456789' }),
+      mem({ id: 42, kind: 'fact', review: 'pending', content: '候选乙', source_session: 'sess-ffffffff8a9ca8' }),
+      mem({ id: 43, kind: 'fact', review: 'pending', content: '候选丙', source_session: 'sess-machinemach', sourceMachine: true }),
+      mem({ id: 44, kind: 'fact', review: 'pending', content: '候选丁', source_session: '' })
+    ],
+    total: 4, page: 1, pages: 1,
+    sessions: [
+      { sessionId: 'sess-abc123456789', title: '重构记忆面板', updatedAt: nowIso },
+      { sessionId: 'sess-machinemach', title: '子代理', updatedAt: nowIso }
+    ]
+  });
+  const tree = appObj.View(baseC(win, { tab: 'pending', snap: s, selectedIds: [] }));
+  const text = textOf(tree);
+  // 有标题：来自：重构记忆面板 · 今天 HH:MM
+  assert.ok(/来自：重构记忆面板 · 今天 \d{2}:\d{2}/.test(text), '有标题时显示「来自：标题 · 时间」');
+  // 宿主列表里没有该会话：回退为「会话 …短ID」
+  assert.ok(/来自：会话 …8a9ca8 · /.test(text), '取不到标题时回退「会话 …短ID」');
+  // 机器会话：标「来自机器会话」，不显示其标题
+  assert.ok(text.includes(tr('pending.fromMachine')), '机器会话来源标「来自机器会话」');
+  assert.equal(text.includes('来自：子代理'), false, '机器会话不按普通会话标题显示');
+  // 无来源的卡片不显示来源行
+  assert.equal((text.match(/来自：/g) || []).length, 2, '只有两条有来源的卡片显示「来自：」');
+  assert.equal(findAll(tree, (n) => n.props && typeof n.props.className === 'string' && n.props.className.indexOf('ds-soul-wcard__source') !== -1).length, 3, '三条有来源的卡片各有一条来源行');
 });
 
 test('app: N1 待确认卡逐条勾选——勾选框切换、点空白切换、点按钮不切换、批量只作用已勾选', () => {
