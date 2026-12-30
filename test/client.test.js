@@ -2877,6 +2877,37 @@ test('M3 文案：连续失败/最近截断→线路异常；在跑只算 10 分
   assert.ok(legacy.text.includes(tr('diag.extractClaimed', { n: 3 })), legacy.text);
 });
 
+// —— P3：normalizeSnapshot 不能把 recent/inflight 过滤掉（否则状态行退回 claimed，误报「1 条正在提炼」） ——
+test('P3：快照保留 recent/inflight，状态行按 inflight 计数（0 条只显示就绪，>0 才说正在提炼，疑似卡住单列）', () => {
+  const win = loadHelpers();
+  const DS = win.__DshSoul;
+  const tr = DS.i18n.makeTranslator('zh');
+
+  const base = { at: '2026-12-29T23:12:49.599Z', ready: true, reason: null, claimed: 1, recent: [{ status: 'pending', error: null }, { status: 'pending', error: null }, { status: 'pending', error: null }], inflight: { active: 0, stuck: 0 }, error: null };
+  const s0 = DS.util.normalizeSnapshot(rawSnapshot({ extract: { status: base, llm: { provider: 'dsh', configured: true, reason: 'dsh_internal', model: '', maxOutputTokens: 4000 } } }));
+  assert.deepEqual(JSON.parse(JSON.stringify(s0.extract.status.inflight)), { active: 0, stuck: 0 });
+  assert.equal(s0.extract.status.recent.length, 3);
+  assert.equal(s0.extract.status.recent[0].status, 'pending');
+  const t0 = DS.util.extractStatus(tr, s0.extract);
+  assert.equal(t0.ready, true);
+  assert.ok(t0.text.startsWith(tr('diag.extractReady')), t0.text);
+  assert.ok(!t0.text.includes(tr('diag.extractClaimed', { n: 1 })), t0.text);
+  assert.ok(!t0.text.includes('正在提炼'), t0.text);
+
+  const s1 = DS.util.normalizeSnapshot(rawSnapshot({ extract: { status: Object.assign({}, base, { inflight: { active: 2, stuck: 1 } }) } }));
+  const t1 = DS.util.extractStatus(tr, s1.extract);
+  assert.ok(t1.text.includes(tr('diag.extractClaimed', { n: 2 })), t1.text);
+  assert.ok(t1.text.includes(tr('diag.extractStuck', { n: 1 })), t1.text);
+
+  // 最近一次失败被后续 pending 挤出 recent[0]：仍以 pump 记录的最近错误为准，显示线路异常
+  const s2 = DS.util.normalizeSnapshot(rawSnapshot({ extract: { status: Object.assign({}, base, { error: { code: 'PROVIDER_ERROR', message: 'DSH 内部模型报错：llm-pi-ai: no credential for provider route "a2a"' } }) } }));
+  assert.equal(s2.extract.status.error.code, 'PROVIDER_ERROR');
+  const t2 = DS.util.extractStatus(tr, s2.extract);
+  assert.equal(t2.ready, false);
+  assert.ok(t2.text.includes(tr('diag.extractAnomaly')), t2.text);
+  assert.ok(t2.text.includes(tr('diag.extractReason.noKey')), t2.text);
+});
+
 // —— M4：会话列表显示标题 · 时间；取不到标题才回退「会话 …短ID」 ——
 test('M4：会话列表显示标题，取不到标题回退「会话 …短ID」，搜索按标题与时间匹配', () => {
   const { win, DS } = loadBundle();
