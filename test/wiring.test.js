@@ -856,6 +856,23 @@ test('G6：手动「立即提炼」产生一个批次并重置下次计时', asy
   } finally { wiring.dispose(); }
 });
 
+test('P2：下次提炼时间 = 明天 04:00，年份与当前一致（12-30 23:55 → 12-31 04:00，不出现跨年错位）', () => {
+  const env = makeEnv({ config: makeConfig({ capture: { schedule: { mode: 'daily', hour: 4, minute: 0 } } }) });
+  const ctx = makeCtx({ workingDirectory: projWd });
+  const nowMs = new Date(2026, 11, 30, 23, 55, 0, 0).getTime();
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, llm: fakeLlm(), intervalMs: 0, now: () => new Date(nowMs) });
+  try {
+    const next = new Date(wiring.nextRunAt);
+    assert.equal(next.getFullYear(), 2026, '年份不跨年错位');
+    assert.equal(next.getMonth(), 11);
+    assert.equal(next.getDate(), 31, '次日');
+    assert.equal(next.getHours(), 4);
+    assert.equal(next.getMinutes(), 0);
+    assert.equal(next.getSeconds(), 0);
+    assert.ok(next.getTime() > nowMs, '必须晚于当前时刻');
+  } finally { wiring.dispose(); }
+});
+
 test('H1：错过排期（关机跨过 04:00）后启动只补跑一个批次，之后恢复为未到点', async () => {
   const env = makeEnv({ config: makeConfig({ capture: { schedule: { mode: 'daily', hour: 4, minute: 0 } } }) });
   // 第一次启动：昨天 04:00 之后没跑过任何批次 → 上次提炼时间是空的
