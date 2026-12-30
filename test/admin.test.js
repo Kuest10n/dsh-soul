@@ -1568,7 +1568,8 @@ test('L2：modelOptions / setExtractModel / testExtractRoute', async () => {
 
   const opts = await api.modelOptions();
   assert.equal(opts.ok, true);
-  assert.ok(String(opts.source).includes('catalog'), '来源必须写清楚：' + opts.source);
+  assert.equal(opts.source, 'DSH 模型页', '来源给用户语言，不出现内部代号：' + opts.source);
+  assert.ok(!/modelController|catalog\(\)/.test(String(opts.source)));
   assert.equal(opts.groups[0].provider, 'a2a');
   assert.equal(opts.groups[0].models[0].id, 'm1');
 
@@ -1611,7 +1612,7 @@ test('M1：modelOptions 归一 groups/default/failures，缺省与异常都有�
   });
   const r = await api.modelOptions();
   assert.equal(r.ok, true);
-  assert.ok(String(r.source).includes('catalog'));
+  assert.equal(r.source, 'DSH 模型页');
   assert.deepEqual(r.default, { provider: 'a2a', model: 'm1' });
   assert.equal(r.groups.length, 2);
   assert.equal(r.groups[0].provider, 'a2a');

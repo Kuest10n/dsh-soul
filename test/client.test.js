@@ -3009,3 +3009,25 @@ test('N3：原话汇总显示机器会话计数，机器会话不出现在会话
   const text2 = textOf(appObj.View(baseC(win, { tab: 'raw', snap: s2, status: 'all' })));
   assert.equal(text2.includes(tr('raw.machineNote', { sessions: 0, messages: 0 })), false, '无机器会话时不显示提示');
 });
+
+// —— P4：提炼模型下的说明行给用户语言（选项与 DSH 模型页相同），不出现内部代号 ——
+test('P4：提炼模型说明行与截断提示不含内部代号（modelController/catalog()/maxOutputTokens）', () => {
+  const { win, DS } = loadBundle();
+  const tr = DS.i18n.makeTranslator('zh');
+  const { React } = makeFakeReact();
+  const appObj = DS.app.create(React, React.createElement);
+  assert.equal(tr('maint.llmSource'), '选项与 DSH 模型页相同');
+  const models = { status: 'ready', source: 'DSH 模型页', groups: [{ provider: 'a2a', name: 'A2A', models: [{ id: 'm1', name: 'M1' }] }] };
+  const tree = appObj.View(baseC(win, { snap: snapOf(DS), models: models }));
+  const footer = textOf(findByClass(tree, 'ds-soul-maint')[0]);
+  assert.ok(footer.includes('选项与 DSH 模型页相同'), '说明行是用户语言');
+  for (const bad of ['modelController', 'catalog()', 'maxOutputTokens']) {
+    assert.equal(footer.includes(bad), false, '说明区不得出现内部代号 ' + bad);
+  }
+  const trunc = tr('maint.llmTruncated', { model: 'M1' });
+  assert.equal(/maxOutputTokens|llm\./.test(trunc), false, trunc);
+  assert.ok(trunc.includes('截断'));
+  // 说明行不再把服务端的 source 拼进去（即使服务端给的是旧代号也不外露）
+  const legacy = appObj.View(baseC(win, { snap: snapOf(DS), models: { status: 'ready', source: 'modelController.catalog()', groups: [] } }));
+  assert.equal(textOf(findByClass(legacy, 'ds-soul-maint')[0]).includes('modelController'), false, '旧服务端 source 也不显示');
+});
