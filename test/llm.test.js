@@ -170,6 +170,27 @@ test('createDSHAdapter：prepareCall/stream 契约；finish 分类；缺 selecti
   assert.throws(() => createDSHAdapter({}, { provider: 'p', model: 'm' }), TypeError);
 });
 
+test('Q2：createDSHAdapter 把选择里的 configure 作为 prepareCall 第三参交给宿主；辅助模型不可用映射为 NOT_CONFIGURED', async () => {
+  const seen = [];
+  const svc = {
+    prepareCall: async (config, signal, configure) => {
+      seen.push({ config, configure });
+      return { config: { ...config, reasoningEffort: typeof configure === 'function' ? configure(config, { reasoning: { efforts: [{ id: 'off' }] } }).reasoningEffort : undefined }, stream: async function* () { yield { type: 'text-delta', text: 'ok' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
+    },
+  };
+  const configure = (controls) => ({ ...controls, reasoningEffort: 'off' });
+  const adapter = createDSHAdapter(svc, async () => ({ provider: 'deepseek-account', model: 'deepseek-flash', configure }));
+  assert.equal(await adapter.complete({ user: 'u', maxTokens: 4000 }), 'ok');
+  assert.equal(seen[0].configure, configure, 'configure 原样交给 prepareCall');
+  assert.deepEqual(seen[0].config, { provider: 'deepseek-account', model: 'deepseek-flash', maxTokens: 4000 });
+  // 宿主辅助模型解析失败：AUXILIARY_MODEL_UNAVAILABLE → NOT_CONFIGURED（不记成模型报错）
+  const unavailable = createDSHAdapter(svc, async () => { const e = new Error('Select a primary model or set an auxiliary model.'); e.code = 'AUXILIARY_MODEL_UNAVAILABLE'; throw e; });
+  const err = await codeOf(unavailable.complete({ user: 'u' }));
+  assert.equal(err.code, 'NOT_CONFIGURED');
+  assert.match(err.message, /解析提炼模型失败/u);
+  assert.match(err.message, /auxiliary model/u);
+});
+
 test('prepareConversation / normalizeExisting / buildExtractionPrompts：码点截断、预算、防注入声明', () => {
   const msgs = [
     { role: 'user', msgIndex: 0, text: 'x'.repeat(10) },

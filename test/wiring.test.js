@@ -85,12 +85,12 @@ function fakeDshService() {
   const calls = [];
   return {
     calls,
-    async prepareCall(config, signal) {
-      const call = { config, signal };
+    async prepareCall(config, signal, configure) {
+      const call = { config, signal, configure };
       return {
         config,
         stream: async function* stream(options) {
-          calls.push({ config, options });
+          calls.push({ config, options, configure });
           const full = typeof stream.reply === 'string' ? stream.reply : payload([{ op: 'add', kind: 'lesson', content: '用户偏好简洁的直接结论', importance: 4, reason: '用户反复要求简洁' }]);
           const half = Math.floor(full.length / 2);
           yield { type: 'reasoning-delta', index: 0, text: '（内部推理，应被忽略）' };
@@ -969,4 +969,141 @@ test('M2：probeLlm 未配置线路 → state=unavailable/code=not_configured，
     assert.equal(r.code, 'not_configured');
     assert.ok(String(r.message).length > 0);
   } finally { wiring.dispose(); }
+});
+
+// —— Q2：「跟随宿主默认」= 宿主内部通道（auxiliaryModel 共享默认），与当前会话所选 provider 无关 ——
+function fakeAux(route = { provider: 'deepseek-account', model: 'deepseek-flash' }) {
+  const seen = [];
+  return {
+    route, seen,
+    async select(descriptor, warn, primary, signal) {
+      seen.push({ descriptor, primary, signal });
+      return { route: this.route, configure: (controls) => ({ ...controls, reasoningEffort: 'off' }) };
+    },
+  };
+}
+
+test('Q2：宿主当前模型是 a2a（第三方 provider）时，「跟随宿主默认」仍走宿主内部通道（辅助模型），不碰 a2a', async () => {
+  const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
+  const dsh = fakeDshService();
+  const aux = fakeAux();
+  let selectionReads = 0;
+  const a2a = { currentSelection: () => { selectionReads += 1; return { provider: 'a2a', model: 'WorkSwarm-DeepSeek-V4.1-Flash-1214' }; } };
+  const ctx = makeCtx({ llm: dsh, agentDefaultModel: a2a, auxiliaryModel: aux, workingDirectory: projWd });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, `第${i}句：请用中文回复我。`));
+    await wiring.batchEnqueue();
+    const res = await wiring.pump();
+    assert.equal(res.processed, 1);
+    assert.equal(dsh.calls.length, 1);
+    assert.equal(dsh.calls[0].config.provider, 'deepseek-account', '必须走宿主内部通道，而不是当前会话的 a2a');
+    assert.equal(dsh.calls[0].config.model, 'deepseek-flash');
+    assert.equal(typeof dsh.calls[0].configure, 'function', 'configure 原样交给 prepareCall');
+    assert.equal(aux.seen.length, 1);
+    assert.equal(aux.seen[0].primary, undefined, '不把当前会话模型当 primary 传下去（候选都不可用时不悄悄回落到 a2a）');
+    assert.equal(aux.seen[0].descriptor.defaultModel, 'auxiliary');
+    assert.equal(selectionReads, 0, '跟随宿主默认时不再读取当前会话选择');
+    assert.equal(jobsOf(env.store)[0].status, 'done');
+    assert.equal(wiring.getHealth().llm.model, 'deepseek-flash', '状态快照回填内部通道解析出的模型');
+    // 线路测试（probeLlm）与正式提炼同一条通道
+    const probe = await wiring.probeLlm();
+    assert.equal(probe.ok, true);
+    assert.equal(probe.model, 'deepseek-flash');
+    assert.equal(dsh.calls[1].config.provider, 'deepseek-account');
+    assert.equal(selectionReads, 0);
+  } finally { wiring.dispose(); }
+});
+
+test('Q2：宿主换模型（a2a → deepseek-official）后不重建 wiring，下一次调用重新解析仍走内部通道', async () => {
+  const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
+  const dsh = fakeDshService();
+  const aux = fakeAux();
+  let current = { provider: 'a2a', model: 'WorkSwarm-DeepSeek-V4.1-Flash-1214' };
+  const ctx = makeCtx({ llm: dsh, agentDefaultModel: { currentSelection: () => current }, auxiliaryModel: aux, workingDirectory: projWd });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, '第' + i + '句：请用中文回复我。'));
+    await wiring.batchEnqueue();
+    assert.equal((await wiring.pump()).processed, 1);
+    assert.equal(dsh.calls[0].config.provider, 'deepseek-account');
+    // 宿主把当前模型换成 DeepSeek 官方：不重建 wiring，下一次调用重新解析
+    current = { provider: 'deepseek-official', model: 'deepseek-flash' };
+    aux.route = { provider: 'deepseek-official', model: 'deepseek-flash' };
+    for (let i = 10; i < 20; i += 1) ctx.emit('session/event', session(), userEvent(i, '第' + i + '句：请用中文回复我。'));
+    await wiring.batchEnqueue();
+    assert.equal((await wiring.pump()).processed, 1);
+    assert.equal(dsh.calls[1].config.provider, 'deepseek-official', '每次调用重新解析，宿主换模型立即生效');
+    assert.equal(dsh.calls[1].config.model, 'deepseek-flash');
+    assert.equal(aux.seen.length, 2);
+    assert.equal(wiring.getHealth().llm.model, 'deepseek-flash');
+  } finally { wiring.dispose(); }
+});
+
+test('Q2：显式指定模型（llm.provider+model）优先于宿主内部通道；无 auxiliaryModel 服务时回落当前会话选择', async () => {
+  // 显式 pinned：不调用 aux.select
+  const env = makeEnv({ llm: { provider: 'deepseek', model: 'qwen-max' }, openai: { baseUrl: '', model: '' } });
+  const dsh = fakeDshService();
+  const aux = fakeAux();
+  const ctx = makeCtx({ llm: dsh, agentDefaultModel: fakeSelection(), auxiliaryModel: aux, workingDirectory: projWd });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    for (let i = 0; i < 10; i += 1) ctx.emit('session/event', session(), userEvent(i, '第' + i + '句：请用中文回复我。'));
+    await wiring.batchEnqueue();
+    assert.equal((await wiring.pump()).processed, 1);
+    assert.equal(dsh.calls[0].config.provider, 'deepseek', '显式指定的模型照旧生效');
+    assert.equal(dsh.calls[0].config.model, 'qwen-max');
+    assert.equal(aux.seen.length, 0, '显式指定时不走宿主内部通道');
+  } finally { wiring.dispose(); }
+  // 无 auxiliaryModel 服务（旧宿主）：回落当前会话选择
+  const env2 = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
+  const dsh2 = fakeDshService();
+  const ctx2 = makeCtx({ llm: dsh2, agentDefaultModel: fakeSelection(), workingDirectory: projWd });
+  const wiring2 = createWiring(ctx2, { store: env2.store, config: env2.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    for (let i = 0; i < 10; i += 1) ctx2.emit('session/event', session(), userEvent(i, '第' + i + '句：请用中文回复我。'));
+    await wiring2.batchEnqueue();
+    assert.equal((await wiring2.pump()).processed, 1);
+    assert.equal(dsh2.calls[0].config.provider, 'deepseek');
+    assert.equal(dsh2.calls[0].config.model, 'deepseek-chat');
+  } finally { wiring2.dispose(); }
+});
+
+test('Q2：宿主内部通道解析失败 / 调不通时，线路测试与任务都报不可用 + 原因（不会测试可用、任务失败）', async () => {
+  // 1) 解析失败（候选都不可用、primary 也未选）：测试直接报不可用 + 原因
+  const env = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
+  const dsh = fakeDshService();
+  const aux = { async select() { const e = new Error('Select a primary model or set an auxiliary model.'); e.code = 'AUXILIARY_MODEL_UNAVAILABLE'; throw e; } };
+  const ctx = makeCtx({ llm: dsh, agentDefaultModel: { currentSelection: () => ({ provider: 'a2a', model: 'WorkSwarm' }) }, auxiliaryModel: aux, workingDirectory: projWd });
+  const wiring = createWiring(ctx, { store: env.store, config: env.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    const r = await wiring.probeLlm();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'unavailable');
+    assert.equal(r.code, 'NOT_CONFIGURED');
+    assert.match(String(r.message), /解析提炼模型失败/u);
+    assert.match(String(r.message), /auxiliary model/u);
+    assert.equal(dsh.calls.length, 0, '解析失败时不会去调 a2a');
+  } finally { wiring.dispose(); }
+
+  // 2) 解析成功但调不通（例如该 provider 没有凭证）：测试报不可用 + 原因；任务同一路径失败，错误码一致
+  const env2 = makeEnv({ llm: { provider: 'auto' }, openai: { baseUrl: '', model: '' } });
+  const failing = { calls: [], async prepareCall() { const e = new Error('llm-pi-ai: no credential for provider route "a2a"'); throw e; } };
+  const aux2 = fakeAux({ provider: 'deepseek-account', model: 'deepseek-flash' });
+  const ctx2 = makeCtx({ llm: failing, agentDefaultModel: { currentSelection: () => ({ provider: 'a2a', model: 'WorkSwarm' }) }, auxiliaryModel: aux2, workingDirectory: projWd });
+  const wiring2 = createWiring(ctx2, { store: env2.store, config: env2.config, intervalMs: 0, now: () => new Date(T0MS) });
+  try {
+    const r = await wiring2.probeLlm();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'unavailable');
+    assert.equal(r.code, 'PROVIDER_ERROR');
+    assert.match(String(r.message), /no credential/u);
+    for (let i = 0; i < 10; i += 1) ctx2.emit('session/event', session(), userEvent(i, '第' + i + '句：请用中文回复我。'));
+    await wiring2.batchEnqueue();
+    await wiring2.pump();
+    const job = jobsOf(env2.store)[0];
+    assert.equal(job.status, 'failed');
+    assert.match(String(job.last_error), /PROVIDER_ERROR/u, '任务与线路测试同一个错误码');
+    assert.match(String(job.last_error), /no credential/u);
+  } finally { wiring2.dispose(); }
 });
